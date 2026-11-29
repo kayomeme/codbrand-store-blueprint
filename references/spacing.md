@@ -13,7 +13,7 @@ A spacing fault is never fixed with a rule of its own: it is a law broken, and t
 | **inline** | horizontal space between two things |
 | **edge** | the page's side space: the window's edge to the content |
 | **ruler** | a vertical line content starts on — the edge ruler (where the header's content starts) and its mirror at the end, plus a reading column the blueprint records |
-| **ink** | what the eye sees: a line of text (its line box), a photo or icon, a painted box. Space is measured between inks, never between element boxes: a link's padding is no ink, so the space it adds is space |
+| **ink** | what the eye sees: a line of text (the line box of the block it sits in — a small link inside a list item takes the item's line), a photo or icon, a painted box. Space is measured between inks, never between element boxes: a link's padding is no ink, so the space it adds is space |
 
 ## The steps are the store's Spacing designs
 
@@ -75,17 +75,19 @@ Each law holds for every visible thing on every page, in both directions, at eve
 | Law | Rule | Measured as |
 |---|---|---|
 | **L1 Never touch** | Two neighbours are never closer than tight (4px), side by side or one under the other, and never overlap. Text keeps a Small step (8px) from a line another block draws, tight from its own box's line; a line separates two things, so two lines with nothing between them are one too many. Allowed joins: a field and its button drawn as one control, a stepper, a segmented control or tab row, table rows sharing a border, a photo full-bleed in its own card | the gap between two inks where they face; a line's distance to the text either side |
-| **L2 A box is a box only if it is seen** | A container draws a border, a shadow, or a background at least **T** (1.15 : 1) against what is behind it. A box below T with neither is no container: its content sits on the ruler of what stands beside it, and any inset it keeps is a misalignment. A seen box keeps all its content on one inner edge, at least tight from its sides; a photo is an edge too (8px to the text beside or under it); a control is wider inside than tall | contrast of the box's background with what is behind it; painted edge → content |
+| **L2 A box is a box only if it is seen** | A container draws a border, a shadow, or a background at least **T** (1.05 : 1) against what is behind it — tonal bands count, as Material's surfaces do. A box below T with neither is no container: its content sits on the ruler of what stands beside it, and any inset it keeps is a misalignment. A seen box keeps all its content on one inner edge, at least tight from its sides; a photo is an edge too (8px to the text beside or under it); a control is wider inside than tall; **one line of content sits in its box's middle** — the same space above and below it (±2px), so a minimum height must centre it | contrast of the box's background with what is behind it; painted edge → content; the space above and below the content's ink |
 | **L3 Proximity** (internal ≤ external) | A group's items are no further apart than its heading is from them; a heading is nearer what it labels than what came before; a box's inset is no larger than the space between it and its siblings | the gaps inside a group compared with each other |
 | **L4 Same job, same spacing** | Siblings of one kind keep one gap (±1px); columns side by side, each a heading and its items, keep one item gap; collapsibles in one stack share one look; a control keeps its size when hovered, focused, selected or disabled | gaps of repeated siblings; states forced |
 | **L5 Rulers** | Every block starts on a ruler, or one inset inside a seen box (±2px). The header, the trail, the page title and the footer start on the edge ruler, at the page edge; the blocks of one column start on one edge. A part aligned to the end is checked by its end, a centred one by its centre. Directions are logical: in a right-to-left store the start is the right | start, end and centre edges of the inks |
-| **L6 Scale only** | Every gap and inset is one of the store's steps at that width (±0.5px), or tight inside one part, or 2 / 6 inside a control. A finding names the nearest step | every gap of L1–L5 |
+| **L6 Scale only** | Every gap and inset is one of the store's steps at that width (±0.5px), or tight (4) inside one part, or 2 / 4 / 6 inside a control and between the words of one cluster (a price and its currency). A finding names the nearest step | every gap of L1–L5 |
 | **L7 Build rule** | Space is set on the parent (padding and a gap, a design's space key), one gap per container; children carry no margins. Body text keeps a readable line: at most 80 characters (WCAG 1.4.8; Material asks 40–60), or the blueprint's `line_length` | unequal gaps in one container (L4); characters per line |
 | **L8 Overlays** | A badge, a label or a control drawn over a photo or a box keeps one distance from the edges it is anchored to — the same for every overlay of that kind — and never touches another overlay | the overlay's position against its host's edges |
 | **L9 Fixed and floating** | A floating button or bar sits on the page edge from the window's side, never covers another floating thing, and at the end of the page covers no content: the page leaves room for it | distance to the window; what lies under it at the page end |
 
 Scroll containers (sliders, swipe rows): neighbours are measured inside the scroller; a slide the edge cuts (a
-peek) is allowed; what the scroller hides is no ink. An open overlay (a drawer, a quick view, a pop-up) is judged
+peek) is allowed; what the scroller hides is no ink. A bar fixed to the window is compared only with what shares it,
+never with the page under it; words between two parts make them no neighbours; a part drawn larger in a state (the
+active dot) keeps the space its layout gives it. An open overlay (a drawer, a quick view, a pop-up) is judged
 alone, the one on top when two are open. Tap targets stay their own check (44px on a phone), and a tap-target fix
 counts only when the laws pass at every width in the same run.
 
@@ -108,7 +110,9 @@ counts only when the laws pass at every width in the same run.
 **`scripts/live-check.mjs`** measures every page the store shows at 390, 768, 1024 and 1440, the way a shopper
 sees it (a phone's user agent and touch below 768: the store prints other HTML for phones, and rules for touch
 screens apply only there), with collapsibles open and closed, each overlay open and hover / focus forced, and saves
-each result and its annotated strips. It reads the store's Spacing designs and the blueprint's `spacing` itself.
+each result and its annotated strips. The overlays it opens: the cart drawer and the checkout pop-up (adding a
+product), a quick view and a card's options panel (a listing), the search panel and, on a phone, the menu (home); one
+it could not open is named NOT MEASURED, and `handover.mjs` fails it. It reads the store's Spacing designs and the blueprint's `spacing` itself.
 Open **every strip** it writes: the boxes, gaps and rulers are drawn on the page, findings in red.
 
 **`scripts/joins.js` by hand**, when the runner cannot open the store (a host's bot check): paste it into the page

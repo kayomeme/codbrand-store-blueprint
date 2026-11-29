@@ -2,7 +2,7 @@
 
 ## Three tiers, and only one depends on the niche
 
-**System pages** — cart, checkout, thank-you, search. They already exist and belong to the plugin.
+**System pages** — cart, checkout, thank-you, search. They already exist and belong to the plugin. What goes where on them (and on the product page and the listing card): `selling-pages.md`.
 You **style** them; you never create them, and their titles are protected.
 
 **Universal** — every store needs these, several for legal reasons rather than design ones:

@@ -132,6 +132,7 @@ The archetype list is deliberately dynamic (see `archetypes.md`). A blueprint th
 | `spacing` | the density, the Spacing designs the build changed (from what, to what), the rulers, `T`, the reading line, and every spacing decision the merchant took — below, and `spacing.md` |
 | `page_list` | which pages this store needs, and why each |
 | `page_structure` | per page: purpose, sections, what each section needs |
+| `anatomy` | every rule of `selling-pages.md` the merchant chose to break, by its id — below |
 | `copy` | the translatable settings keys, in their language |
 | `features` | the FEATURE CHECKLIST as they left it — `{ "reviews": "on", "countdown": "off", … }` |
 | `presets` | the presets you created or restyled, by name, each with its `why` |
@@ -177,7 +178,7 @@ exceptions, so a re-run and the live check read the same thing:
       { "design": 453, "title": "Item", "from": "16 / 12", "to": "24 / 20", "why": "the reference's card gap" }
     ],
     "rulers": [ { "name": "reading column", "width": 672, "align": "centre" } ],
-    "T": 1.15,                 // the contrast that makes a background a box (L2); 1.15 unless the merchant chose otherwise
+    "T": 1.05,                 // the contrast that makes a background a box (L2); 1.05 unless the merchant chose otherwise
     "line_length": 80,         // characters a line of body text (L7)
     "decisions": [
       { "id": "spacing-1", "law": "L5", "where": "footer bottom bar", "why": "the merchant wants it centred under a left-aligned footer", "by": "the merchant", "date": "2026-11-25" }
@@ -191,6 +192,27 @@ known plugin limit (`spacing.md` → "The check"): `handover.mjs` accepts `{ "de
 is here. Ask the merchant in plain words — what the check found, the fix, what keeping it costs — and record their
 answer with the date. An id is never reused; when the merchant changes their mind, fix the finding and remove the
 decision.
+
+### `anatomy` — the selling-page rules the merchant chose to break
+
+The selling pages follow `selling-pages.md`; `handover.mjs` fails a product design whose buy box breaks one of its
+rules (`stars-under-title`, `upsell-before-button`, `reviews-in-buy-box`, `price-space-above`). A rule stays broken only
+when the merchant chose it, recorded here with that rule's id:
+
+```jsonc
+"anatomy": {
+  "status": "chosen",
+  "why": "the merchant keeps the reviews under the photos, as their old store did",
+  "value": {
+    "departures": [
+      { "id": "anatomy-1", "rule": "reviews-in-buy-box", "why": "their shoppers know the old layout", "by": "the merchant", "date": "2026-11-29" }
+    ]
+  }
+}
+```
+
+Like a spacing decision, it is the merchant's, never yours: say what the rule gives the shopper and what keeping the
+departure costs, and record the answer with the date. Omit the key when nothing departs.
 
 ### `language` carries a script, and it is not decoration
 

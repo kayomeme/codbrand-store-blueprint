@@ -160,6 +160,11 @@
  *  29. A FONT ON GOOGLE. An active Google font still loading from Google (`hosting: google`) is named, with the
  *      fix (see checkFontHosting()).
  *
+ *  30. THE BUY BOX OUT OF ORDER. On each product design, on phones and on computers: the stars between the title and
+ *      the price, nothing between the stars and the price, the upsell before the order button, the reviews in the buy
+ *      box after it on computers, and the price's space above never None (see checkProductAnatomy(); the anatomy is
+ *      references/selling-pages.md). A departure stays only with its id in the blueprint's `anatomy.departures`.
+ *
  * EVERY LIST IS WALKED, page by page. The api returns at most 100 rows a page and silently clamps a
  * larger `per_page`, so reading a list once used to check the first 100 rows and call it the table.
  *
@@ -2077,6 +2082,66 @@ function checkCardOptions(designs) {
   return problems;
 }
 
+/**
+ * 30 — THE BUY BOX OUT OF ORDER (references/selling-pages.md → "Product page"). What a shopper reads first decides the
+ * order: the title, its stars, the price (WooCommerce's own single-product order: title 5, rating 10, price 10), then
+ * the facts, the options and the offers; an upsell rides with the order only when it is ticked BEFORE the button is
+ * pressed; on computers the reassurance and the reviews belong next to the button, not under the photos. Measured on
+ * one build: the tasting notes between the stars and the price, the upsell after the order button with its own "add
+ * all" button, the reviews in the gallery column — each found by the merchant, none by a check.
+ * Phones read `product_blocks_order`; computers the info column (its own list, else that order less what the other
+ * zones hold). Blocks switched off are not judged. A rule the merchant chose to break is accepted by its id:
+ * `decisions.anatomy.value.departures: [{ "id", "rule", "why", "by", "date" }]` (blueprint-format.md).
+ */
+const ANATOMY_RULES = {
+  'stars-under-title': 'the stars right under the title, the price right under the stars',
+  'upsell-before-button': 'the product upsell before the order button',
+  'reviews-in-buy-box': 'on computers, the reviews in the buy box after the order button',
+  'price-space-above': "the price's space above a step, never None",
+};
+function checkProductAnatomy(designs, decisions) {
+  const departures = new Map((asArray(decisions?.anatomy?.value?.departures) ?? []).filter((d) => d?.id && d?.rule).map((d) => [String(d.rule), d]));
+  const problems = [];
+  const notes = [];
+  let checked = 0;
+  const list = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  for (const d of designs.filter((x) => x.type === 'product' && 'product_blocks_order' in x.settings)) {
+    checked++;
+    const s = d.settings;
+    const on = (b) => !(`${b}_is_active` in s) || yes(s[`${b}_is_active`]);
+    // Tags drawn on the photo are not in the column; the sale countdown goes with the price (either side of it).
+    const inColumn = (b) => !(b === 'p_tags' && String(s.p_tags_place ?? '') === 'photo') && b !== 'p_countdown';
+    const phones = list(s.product_blocks_order).filter(on);
+    const zones = ['product_gallery_column_blocks_desktop', 'product_top_row_blocks_desktop', 'product_bottom_row_blocks_desktop'].map((k) => list(s[k]));
+    const elsewhere = new Set(zones.flat());
+    const infoOwn = list(s.product_info_column_blocks_desktop);
+    const info = (infoOwn.length ? infoOwn : phones.filter((b) => !elsewhere.has(b))).filter(on);
+    const gallery = zones[0].filter(on);
+    const found = [];
+    const say = (rule, what) => { const dep = departures.get(rule); if (dep) notes.push(`${d.label}: ${ANATOMY_RULES[rule]} — departed from, as the merchant chose ("${clip(String(dep.why ?? ''), 60)}", ${dep.id})`); else found.push({ rule, what }); };
+    for (const [where, order] of [['on phones', phones], ['on computers', info]]) {
+      const at = (b) => order.indexOf(b);
+      const [t, r, p] = [at('title_and_image'), at('p_reviews_summary'), at('p_prices')];
+      if (r > -1 && p > -1 && t > -1 && !(t < r && r < p)) say('stars-under-title', `${where} the order is ${['title_and_image', 'p_reviews_summary', 'p_prices'].sort((a, b) => at(a) - at(b)).join(' → ')}: the stars belong between the title and the price`);
+      else if (r > -1 && p > -1 && order.slice(r + 1, p).some(inColumn)) { const mid = order.slice(r + 1, p).filter(inColumn); say('stars-under-title', `${where} ${mid.join(', ')} stand${mid.length > 1 ? '' : 's'} between the stars and the price: move ${mid.length > 1 ? 'them' : 'it'} under the price`); }
+      const [u, a] = [at('p_upsell'), at('addtocart_button')];
+      if (u > -1 && a > -1 && u > a) say('upsell-before-button', `${where} the upsell comes after the order button: it belongs right before it, as tick lines that ride with the order (the upsell's look "ticks"; a set or cards bring a second add button into the buy box) — move p_upsell right before addtocart_button`);
+    }
+    if (on('reviews') && list(s.product_blocks_order).includes('reviews')) {
+      if (gallery.includes('reviews')) say('reviews-in-buy-box', 'on computers the reviews sit in the gallery column, far from the order button: take them out of product_gallery_column_blocks_desktop');
+      else if (info.includes('reviews') && info.includes('addtocart_button') && info.indexOf('reviews') < info.indexOf('addtocart_button')) say('reviews-in-buy-box', 'on computers the reviews come before the order button: after it, with the reassurance');
+      else if (!info.includes('reviews')) say('reviews-in-buy-box', 'on computers the reviews sit outside the buy box (a row under the columns): after the order button, as a one-card slider');
+    }
+    if ('prices_space_above_preset' in s && on('p_prices') && Number(s.prices_space_above_preset) === 0) say('price-space-above', 'the price\'s space above is None: on a product with no rated review (no stars), in the quick view and in the options panel the price then touches the title — set the Small step');
+    if (found.length) {
+      problems.push(`${d.label}: the buy box is out of order (references/selling-pages.md → "Product page"):\n` + found.map((f) => `        ${f.what}`).join('\n') +
+        '\n      Fix the order, or — when the merchant chose it — record it in the blueprint\'s anatomy.departures with its rule id\n' +
+        `      (${[...new Set(found.map((f) => f.rule))].join(', ')}).`);
+    }
+  }
+  return { problems, notes, checked };
+}
+
 /** "on", "off", or null — accepts a trailing note ("on — 10/10 products carry sizes") and booleans. */
 function decisionOf(v) {
   if (v === true || v === false) return v ? 'on' : 'off';
@@ -2494,12 +2559,21 @@ function checkJoins(dir, site, store, quickview, ctx = {}) {
   const results = [];
   const refused = [];
   const notes = [];
+  const unopened = [];
   for (const f of files) {
     let j;
     try { j = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { refused.push(`${f}: not JSON`); continue; }
     if (j?.tool === 'live-check.mjs') {
       for (const n of asArray(j.not_measured) ?? []) notes.push(`not measured by the live check: ${n}`);
       for (const p of asArray(j.pages) ?? []) for (const e of asArray(p.errors) ?? []) notes.push(`${p.url} — ${e}`);
+      // An overlay it clicked open and saw nothing of (or a product with no add-to-cart it could find) was not measured;
+      // one the page has no control for is only noted.
+      for (const p of asArray(j.pages) ?? []) {
+        for (const [name, v] of Object.entries(p.overlays ?? {})) {
+          if (typeof v !== 'string') continue;
+          (/nothing opened|no panel opened|no add-to-cart/.test(v) ? unopened : notes).push(`the ${name} on ${p.type || 'a page'} (${p.url}): ${v}`);
+        }
+      }
       continue;
     }
     if (j?.tool !== 'joins.js' || !Array.isArray(j.findings)) { refused.push(`${f}: not a joins.js result`); continue; }
@@ -2514,7 +2588,7 @@ function checkJoins(dir, site, store, quickview, ctx = {}) {
     else if (!j.spacing) refused.push(`${f}: measured by a joins.js without the spacing laws — run the one beside this gate`);
     else if (/shipped/i.test(String(j.spacing.steps_from ?? ''))) refused.push(`${f}: measured against the plugin's shipped steps, not this store's — set window.CL_SPACING (or use live-check.mjs)`);
     else if (w < 768 && j.phone_browser === false) refused.push(`${f}: a phone width (${w}px) in a computer's browser — the store prints other HTML for phones: a phone user agent`);
-    else if (w <= 1024 && Math.abs(laidOut - w) > 1) refused.push(`${f}: laid out ${laidOut}px wide in a ${w}px window (a scrollbar, a clamped frame) — not a ${w}px measurement`);
+    else if (w <= 1024 && Math.abs(laidOut - w) > 1) refused.push(`${f}: laid out ${laidOut}px wide in a ${w}px window — ${w > laidOut && w < 768 ? 'the phone zoomed the page out: something on it is (or was, while it moved) wider than the screen; find it (an overflow finding, a slide, a scrolling message) and measure again' : 'a scrollbar or a clamped frame'} — not a ${w}px measurement`);
     else if (j.opened && !(asArray(j.overlays_open) ?? []).length) refused.push(`${f}: labelled "${j.opened}" open, but joins.js saw no panel open`);
     else results.push({ f, j, w: laidOut, page: norm(j.source), type: String(j.page_type ?? '').trim().toLowerCase(), opened: String(j.opened ?? '').trim().toLowerCase() });
   }
@@ -2577,6 +2651,12 @@ function checkJoins(dir, site, store, quickview, ctx = {}) {
     problems.push(`THE LIVE CHECK IS NOT COMPLETE — no result for:\n` + missing.slice(0, 20).map((m) => `        ${m}`).join('\n') +
       (missing.length > 20 ? `\n        … and ${missing.length - 20} more` : '') + '\n' +
       '      Each page looks different at each width, and what an overlay holds is checked only while it is open.\n' + how);
+  }
+  if (unopened.length) {
+    problems.push(`THE LIVE CHECK DID NOT OPEN ${unopened.length} overlay(s) a shopper opens — what they hold was not measured:\n` +
+      unopened.slice(0, 10).map((x) => `        ${x}`).join('\n') + '\n' +
+      '      Open each by hand (the control a shopper taps), paste joins.js with window.CL_JOINS_OPEN set to its name, and save\n' +
+      '      the result in the folder (references/spacing.md → "The check").');
   }
   if (freeText.length) {
     problems.push(`${freeText.length} finding(s) accepted with a written reason, which no longer counts:\n` + freeText.slice(0, 6).map((x) => `        ${x}`).join('\n') + '\n' +
@@ -3604,6 +3684,16 @@ async function main(base) {
     if (!features.problems.length && features.reconciled) {
       line(true, `the feature checklist matches the store (${features.reconciled} feature(s), ${recorded.which})`);
       passed.push('the feature checklist matches the store');
+    }
+  }
+  /* ── the buy box's order: what a shopper reads first, and what rides with the order ──────────── */
+  {
+    const anatomy = checkProductAnatomy(designs, recorded.decisions);
+    problems.push(...anatomy.problems);
+    notes.push(...anatomy.notes);
+    if (anatomy.checked && !anatomy.problems.length) {
+      line(true, `the buy box follows the anatomy on ${anatomy.checked} product design(s)`);
+      passed.push('the buy box reads title → stars → price, the upsell before the order button');
     }
   }
   if (recorded.decisions) {

@@ -21,7 +21,7 @@
  *                        (a seam no designed join explains); cards of one list with 0px between them; two lines with
  *                        nothing between them; text under 8px from a line another block draws, under 4px from its own.
  *                        Measured: a reviews summary ending at 368px and the first review card starting at 368.
- *   L2 a box is seen     a background under T : 1 (1.15) with no border or shadow is no box: content it insets is off
+ *   L2 a box is seen     a background under T : 1 (1.05) with no border or shadow is no box: content it insets is off
  *                        the ruler beside it; a seen box keeps its content on one inner edge, 4px or more from its
  *                        sides, 8px from its photo; a control is wider inside than tall. Measured: a "Where to buy"
  *                        box at 1.08 : 1, its title 18px and its table 30px in.
@@ -89,6 +89,25 @@
     const r = box(el);
     return r.width > 0 && r.height > 0;
   };
+  // A box fixed to the window, or inside one, moves with the window, not with the page: it is compared only with what
+  // shares its fixed box, never with the page under it, and one waiting outside the window is not seen at all.
+  // Measured on one store: a sticky order bar waiting below a 900px window (top 908) read as "touching" the product
+  // content that happened to end at 908px — the two never meet on screen.
+  const fixedMemo = new Map();
+  const fixedRoot = (el) => {
+    if (fixedMemo.has(el)) return fixedMemo.get(el);
+    let root = null;
+    for (let a = el; a && a !== document.documentElement; a = a.parentElement) if (getComputedStyle(a).position === 'fixed') root = a;
+    fixedMemo.set(el, root);
+    return root;
+  };
+  const outside = (r) => r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth;
+  const offWindow = (el) => {
+    if (!fixedRoot(el)) return false;
+    if (outside(box(el))) return true;
+    for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) if (getComputedStyle(a).position === 'fixed' && outside(box(a))) return true;
+    return false;
+  };
   // ── an overlay open: judge only it ────────────────────────────────────────────────────────────
   // A panel open over the page: a fixed box at least 200 × 200px holding text, on the screen (the outermost of them).
   // When you say one is open (`window.CL_JOINS_OPEN`) and one is, every check reads only what is inside it: the page
@@ -98,13 +117,18 @@
     if (getComputedStyle(el).position !== 'fixed' || !isShown(el)) return false;
     const r = box(el);
     return r.width >= 200 && r.height >= 200 && r.left < W && r.right > 0 && r.top < window.innerHeight && r.bottom > 0
-      && /[\p{L}\p{N}]/u.test(el.innerText || el.textContent || '');
+      && (/[\p{L}\p{N}]/u.test(el.innerText || el.textContent || '') || !!el.querySelector('input:not([type="hidden"]), select, textarea'));
   });
+  // What the live check saw appear after a shopper's click, marked [data-cl-open]: a search panel holding only a field,
+  // a menu that drops down placed absolutely under the header. Measured on one store: both were "not opened".
+  const marked = Array.from(document.querySelectorAll('[data-cl-open]')).find((el) => isShown(el)) || null;
+  if (marked && !panelsFound.some((p) => p === marked || p.contains(marked) || marked.contains(p))) panelsFound.push(marked);
   const openPanels = panelsFound.filter((el) => !panelsFound.some((o) => o !== el && o.contains(el)));
   // With two panels open, the one on top is the one judged: the checkout popup opened from the cart drawer leaves the
   // drawer open under it, and judging both paired the popup's title with the drawer's header line (measured on one
   // store at 390). On top: the panel the browser hits at its own centre; else the highest stacked, the last in the page.
   const topPanel = (() => {
+    if (marked) return marked;
     if (openPanels.length < 2) return openPanels[0] || null;
     const hit = openPanels.find((p) => { const r = box(p); const e = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return e && p.contains(e); });
     if (hit) return hit;
@@ -170,12 +194,22 @@
   const valuesIn = (cats) => DESIGNS.filter((d) => !cats || cats.includes(d.category)).map(stepOf).filter((n) => n >= 0);
   const STEPS = [...new Set(valuesIn(null))].sort((a, b) => a - b);
   const EDGE = valuesIn(['page_edge'])[0] ?? (phoneSteps ? 16 : 48);
+  // The blueprint's own rulers (`spacing.value.rulers`): a reading column of a width, aligned to the start, the centre
+  // or the end — a block starting on one starts on a ruler (L5). A column wider than the page's content takes that.
+  const RULERS = (SP && Array.isArray(SP.rulers) ? SP.rulers : []).filter((r) => Number(r && r.width) > 0).map((r) => {
+    const w = Math.min(Number(r.width), Math.max(0, W - 2 * (phoneSteps ? 16 : 48)));
+    const a = String(r.align || 'centre').toLowerCase();
+    return a.startsWith('cent') ? (W - w) / 2 : a === 'end' ? W - (phoneSteps ? 16 : 48) - w : (phoneSteps ? 16 : 48);
+  });
+  const onRuler = (x) => RULERS.some((at) => Math.abs(x - at) <= 2);
   const SMALL = Math.min(...valuesIn(['between_horizontal', 'between_vertical']).filter((n) => n > 0), 8);
   // The space inside one component (label → value, stars → count, icon → text) follows the store's steps by role, and
   // the plugin's smallest role is 4px (`tight`); badge, count and chip insets are 4 × 8, 2 × 6 and 4 × 8.
   const TIGHT = 4;
   const INNER = [2, 4, 6];
-  const T = Number(SP && SP.T) > 1 ? Number(SP.T) : 1.15;
+  // T: the contrast that makes a background a box. 1.05 — the plugin's own bands, #e8e8e8 on a #f1f1f1 page (1.08 : 1),
+  // are seen as bands, as Material's tonal surfaces are; only near-identical backgrounds are not.
+  const T = Number(SP && SP.T) > 1 ? Number(SP.T) : 1.05;
   const onStep = (v, extra = []) => [...STEPS, ...extra].some((s) => Math.abs(v - s) <= 0.5);
   const nearest = (v, extra = []) => [...STEPS, ...extra].reduce((b, s) => (Math.abs(s - v) < Math.abs(b - v) ? s : b), STEPS[0] ?? 0);
   const stepName = (v) => { const d = DESIGNS.find((x) => stepOf(x) === v); return d ? `${d.title} ${v}px (#${d.id})` : `${v}px`; };
@@ -199,7 +233,7 @@
   // ── the boxes: visible, reasonably wide, not fixed to the screen ──────────────────────────────
   const minWidth = Math.min(200, W * 0.5);
   const boxes = qa('body *').filter((el) => {
-    if (SKIP.has(el.tagName.toUpperCase()) || !isShown(el)) return false;
+    if (SKIP.has(el.tagName.toUpperCase()) || !isShown(el) || offWindow(el)) return false;
     const cs = getComputedStyle(el);
     if (cs.position === 'fixed' || cs.display.startsWith('inline')) return false;
     const r = box(el);
@@ -241,6 +275,9 @@
           || (withPaint && visiblePaint(n, cs))) rr = n.getBoundingClientRect();
       }
       if (!rr || !rr.width || !rr.height) continue;
+      // Off the page (a form's honeypot field, 10,000px to the left): nobody sees it. Measured on one store: a
+      // newsletter's hidden "Website" field read as content reaching 15px past its footer band onto the bottom bar's line.
+      if (rr.right + window.scrollX <= 0 || rr.left + window.scrollX >= Math.max(document.documentElement.scrollWidth, window.innerWidth)) continue;
       best = Math.min(best, side === 'top' ? rr.top - r.top : r.bottom - rr.bottom);
     }
     return best;
@@ -276,7 +313,7 @@
   for (const a of boxes) {
     const k = round(a.r.bottom);
     for (const b of [...(byTop.get(k - 1) || []), ...(byTop.get(k) || []), ...(byTop.get(k + 1) || [])]) {
-      if (a === b || related(a, b)) continue;
+      if (a === b || related(a, b) || fixedRoot(a.el) !== fixedRoot(b.el)) continue;
       const gap = b.r.top - a.r.bottom;
       if (Math.abs(gap) > 0.5 || overlapX(a.r, b.r) < Math.min(a.r.width, b.r.width) * 0.5) continue;
       // Nothing may sit flush ON a box (a background, or borders on its sides), and a box may not end
@@ -394,12 +431,23 @@
       || cs.cursor === 'pointer' || parseFloat(cs.borderTopLeftRadius) >= r.height * 0.45;
   };
   const lines = [];
+  // A line a scroll container has moved out of its window is not seen. Measured on one store: a checkout pop-up's
+  // field, scrolled under the pop-up's footer, read as a second line 11px under the footer's own.
+  const scrolledAway = (el, y) => {
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const c = box(a);
+      if (y < c.top - 0.5 || y > c.bottom + 0.5) return true;
+    }
+    return false;
+  };
   for (const b of boxes) {
     if (b.r.height < 24) continue; // a chip or an input: its own top and bottom are not dividers
     if (controlBox(b.el, b.r)) continue;
     const kind = b.sides ? 'outline' : 'divider';
-    if (b.top) lines.push({ y: b.r.top, w: b.top.w, left: b.r.left, right: b.r.right, el: b.el, side: 'top', kind });
-    if (b.bottom) lines.push({ y: b.r.bottom, w: b.bottom.w, left: b.r.left, right: b.r.right, el: b.el, side: 'bottom', kind });
+    if (b.top && !scrolledAway(b.el, b.r.top)) lines.push({ y: b.r.top, w: b.top.w, left: b.r.left, right: b.r.right, el: b.el, side: 'top', kind });
+    if (b.bottom && !scrolledAway(b.el, b.r.bottom)) lines.push({ y: b.r.bottom, w: b.bottom.w, left: b.r.left, right: b.r.right, el: b.el, side: 'bottom', kind });
   }
   for (const hr of qa('hr').filter(isShown)) {
     const r = box(hr);
@@ -668,6 +716,7 @@
     const cs = getComputedStyle(el);
     const clip = (String(cs.clip || '').match(/-?[\d.]+(?=px)/g) || []).map(Number);
     return r.width < 2 || r.height < 2 || r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0
+      || r.left + window.scrollX >= Math.max(document.documentElement.scrollWidth, window.innerWidth)
       || (clip.length === 4 && (clip[1] - clip[3] <= 1 || clip[2] - clip[0] <= 1)) || /^inset\((50|100)%/.test(cs.clipPath);
   };
   // A closed drawer: a fixed panel moved off the screen still holds its links.
@@ -826,7 +875,7 @@
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const el = n.parentElement;
-      if (!el || !inScope(el) || !/[\p{L}\p{N}]/u.test(n.nodeValue) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|TITLE)$/.test(el.tagName) || hidden(el)) continue;
+      if (!el || !inScope(el) || !/[^\s\u200b-\u200d\u2060\ufeff]/u.test(n.nodeValue) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|TITLE)$/.test(el.tagName) || hidden(el)) continue;
       const range = document.createRange();
       range.selectNodeContents(n);
       const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
@@ -958,7 +1007,7 @@
         continue;
       }
       const x = round(startOf(p.start.r));
-      if (Math.abs(x - x0) <= 2) continue;
+      if (Math.abs(x - x0) <= 2 || onRuler(x)) continue;
       flag('L5', describe(p.el), `${p.name} starts ${x}px from the ${side} edge, ${ref.name} ${x0}px — the parts stacked on every page share one edge: set ${p.name}'s side space so its content starts where ${ref.name}'s does`, { rule: 'edge ruler', measured: x, expected: x0, design: designOf(p.el), at: p.el });
     }
     if (edgeWant && (phone ? Math.abs(x0 - edgeWant) > 2 : x0 < edgeWant - 2)) {
@@ -976,12 +1025,19 @@
   for (const l of lines.filter((x) => x.kind === 'divider')) {
     for (const t of texts) {
       // Its own line: the box's padding, judged only under the tight step (text 2px under its own footer's line).
+      // A text fixed to the window (a floating button's label) never meets a line of the page under it.
+      if (fixedRoot(t.el) !== fixedRoot(l.el)) continue;
       const own = l.el.contains(t.el);
       for (const r of t.rects) {
         if (Math.min(r.right, l.right) - Math.max(r.left, l.left) <= 0) continue;
         // Text a scroll container clips (scrolled under a fixed footer) is not next to a line outside that container.
         const clip = clippedBy(t.el, r);
         if (clip && !clip.contains(l.el)) continue;
+        // Text scrolling past the edge of its scroller (a pop-up's body under its footer's line) is mid-scroll: at
+        // another scroll position it is elsewhere. Measured on one store: a quick view's description 6px over its footer.
+        let sc = t.el.parentElement;
+        while (sc && sc !== document.body && !(/auto|scroll/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight + 1)) sc = sc.parentElement;
+        if (sc && sc !== document.body && !sc.contains(l.el) && (Math.abs(l.y - box(sc).bottom) <= 2 || Math.abs(l.y - box(sc).top) <= 2)) continue;
         // From the line's own edge on the text's side: a 1px bottom border's top, a top border's bottom.
         const [y0, y1] = l.side === 'top' ? [l.y, l.y + (l.w || 0)] : l.side === 'bottom' ? [l.y - (l.w || 0), l.y] : [l.y, l.y];
         const d = r.top >= y0 - 0.5 ? r.top - y1 : r.bottom <= y1 + 0.5 ? y0 - r.bottom : null;
@@ -1079,23 +1135,93 @@
   // The line is placed on its block's own grid — the content top plus whole line heights — since a glyph box is
   // rounded and drifts by up to a pixel (32px of space read as 33). Where the grid does not hold the glyphs (mixed
   // sizes, a 'normal' line height), the glyphs plus the half-leading.
-  const lineBoxOf = (el, r) => {
-    let blk = el;
-    while (blk.parentElement && /^inline/.test(csOf(blk).display) && !/^inline-(block|flex|grid|table)$/.test(csOf(blk).display)) blk = blk.parentElement;
+  // The block is the text's block container: an inline wrapper that draws nothing above or below it (a link shown as
+  // inline-flex inside a list item, with no padding, border or paint) is part of its parent's line. Measured on one
+  // store: footer links 16px apart (the list's gap) read 19px — each 13px link sat 3px down in its item's 16px line.
+  const flat = (b) => {
+    const cs = csOf(b);
+    return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) < 0.5
+      && !paints(cs) && cs.boxShadow === 'none' && !/^(BUTTON|INPUT|SELECT|TEXTAREA|IMG|SVG)$/i.test(b.tagName);
+  };
+  const climbs = (b) => { const d = csOf(b).display; return /^inline/.test(d) && (!/^inline-(block|flex|grid|table)$/.test(d) || flat(b)); };
+  // A block's rows: the text and inline boxes it lays out, merged where they overlap one under the other.
+  const rowsMemo = new Map();
+  const rowsOf = (blk) => {
+    if (rowsMemo.has(blk)) return rowsMemo.get(blk);
+    const inline = Array.from(blk.children).every((c) => /^(absolute|fixed)$/.test(csOf(c).position) || csOf(c).display === 'none' || /^inline/.test(csOf(c).display));
+    let rows = null;
+    if (inline) {
+      const g = document.createRange();
+      g.selectNodeContents(blk);
+      rows = [];
+      for (const q of Array.from(g.getClientRects()).filter((x) => x.width > 0 && x.height > 0).sort((x, y) => x.top - y.top)) {
+        const last = rows[rows.length - 1];
+        if (last && q.top < last.bottom - Math.min(last.bottom - last.top, q.bottom - q.top) * 0.5) { last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); } else rows.push({ top: q.top, bottom: q.bottom });
+      }
+    }
+    rowsMemo.set(blk, rows);
+    return rows;
+  };
+  const lineBase = (el, r, blk) => {
     const bcs = csOf(blk);
     const lh = parseFloat(bcs.lineHeight);
+    const b = box(blk);
+    const top0 = b.top + parseFloat(bcs.borderTopWidth) + parseFloat(bcs.paddingTop);
+    const bot0 = b.bottom - parseFloat(bcs.borderBottomWidth) - parseFloat(bcs.paddingBottom);
+    const mid = (r.top + r.bottom) / 2;
     if (!Number.isNaN(lh) && lh > 0) {
-      const b = box(blk);
-      const top0 = b.top + parseFloat(bcs.borderTopWidth) + parseFloat(bcs.paddingTop);
-      const mid = (r.top + r.bottom) / 2;
       const i = Math.floor((mid - top0) / lh);
       const top = top0 + i * lh;
-      if (i >= 0 && r.top >= top - 1 && r.bottom <= top + lh + 1) return { left: r.left, right: r.right, top, bottom: top + lh, width: r.width, height: lh };
+      // The glyphs sit centred in their line, and may reach past it when the line height is tighter than the font (a
+      // 60px heading at 1.02 draws a 74px glyph box): the line is what CSS spaces. Measured on one store: a category
+      // title's glyph box reached 7px over the header above it, and the space under the topbar read 85px.
+      if (i >= 0 && Math.abs(mid - (top + lh / 2)) <= Math.max(2, lh * 0.25)) return { left: r.left, right: r.right, top, bottom: top + lh, width: r.width, height: lh };
+    }
+    // A 'normal' line height (or lines of mixed sizes): a block holding only inline content is its lines, one under the
+    // other, from its content top to its content bottom — when they fill it (a strut's few pixels, not a min-height).
+    const rows = rowsOf(blk);
+    if (rows && rows.length && (rows[0].top - top0) + (bot0 - rows[rows.length - 1].bottom) <= Math.max(6, parseFloat(bcs.fontSize) * 0.6)
+      && rows[0].top >= top0 - 1 && rows[rows.length - 1].bottom <= bot0 + 1) {
+      const i = rows.findIndex((x) => mid >= x.top - 0.5 && mid <= x.bottom + 0.5);
+      if (i > -1) {
+        const top = i === 0 ? top0 : (rows[i - 1].bottom + rows[i].top) / 2;
+        const bottom = i === rows.length - 1 ? bot0 : (rows[i].bottom + rows[i + 1].top) / 2;
+        return { left: r.left, right: r.right, top, bottom, width: r.width, height: bottom - top };
+      }
     }
     let own = parseFloat(csOf(el).lineHeight);
     if (Number.isNaN(own)) own = parseFloat(csOf(el).fontSize) * 1.2;
-    const extra = Math.max(0, (own - r.height) / 2);
+    const extra = (own - r.height) / 2;
     return { left: r.left, right: r.right, top: r.top - extra, bottom: r.bottom + extra, width: r.width, height: r.height + 2 * extra };
+  };
+  // Then out through the wrappers that hold only this line: while a wrapper draws nothing above or below (no padding,
+  // border, paint or shadow there), its parent's content box is the line when it is barely taller than it — a
+  // baseline's descent, a strut, not a second row. What CSS spaces is that box: measured on one store, contact lines 8px
+  // apart (their column's gap) read 10px — each line's text sat in a flex label, in an inline-flex wrapper, in an item
+  // 2px taller than the line.
+  const flatY = (b) => {
+    const cs = csOf(b);
+    return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) < 0.5
+      && !paints(cs) && cs.boxShadow === 'none' && !/^(absolute|fixed)$/.test(cs.position);
+  };
+  const lineBoxOf = (el, r) => {
+    let blk = el;
+    while (blk.parentElement && climbs(blk)) blk = blk.parentElement;
+    const line = lineBase(el, r, blk);
+    let top = line.top;
+    let bottom = line.bottom;
+    for (let a = blk; a.parentElement && a.parentElement !== document.body && flatY(a); a = a.parentElement) {
+      const p = a.parentElement;
+      const pcs = csOf(p);
+      if (/^(absolute|fixed)$/.test(pcs.position)) break;
+      const pb = box(p);
+      const t0 = pb.top + parseFloat(pcs.borderTopWidth) + parseFloat(pcs.paddingTop);
+      const b0 = pb.bottom - parseFloat(pcs.borderBottomWidth) - parseFloat(pcs.paddingBottom);
+      if (t0 > top + 0.5 || b0 < bottom - 0.5 || (b0 - t0) - (bottom - top) > Math.max(6, parseFloat(pcs.fontSize) * 0.6)) break;
+      top = t0;
+      bottom = b0;
+    }
+    return { left: r.left, right: r.right, top, bottom, width: r.width, height: bottom - top };
   };
   const cut = (r, c) => ({ left: Math.max(r.left, c.left), right: Math.min(r.right, c.right), top: Math.max(r.top, c.top), bottom: Math.min(r.bottom, c.bottom) });
   const empty = (r) => r.right - r.left < 1 || r.bottom - r.top < 1;
@@ -1104,18 +1230,31 @@
   // The inks. Text by line; photos, icons and videos; painted boxes (seen as boxes, by L2). Never inks: anything
   // invisible (opacity 0, hidden, an empty live region), a box under T with no border, what a scroll container hides.
   const inks = [];
-  const visibleIn = (el, r) => { for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) { if (clips(a)) { r = cut(r, box(a)); if (empty(r)) return null; } } return r; };
-  for (const t of texts) for (const g of t.rects) { if (visibleIn(t.el, g)) inks.push({ el: t.el, kind: 'text', r: lineBoxOf(t.el, g), glyph: g }); }
-  for (const m of media) { const r = box(m); if (r.width >= 4 && r.height >= 4 && visibleIn(m, r)) inks.push({ el: m, kind: 'media', r }); }
+  const visibleIn = (el, r, self = false) => { for (let a = self ? el : el.parentElement; a && a !== document.body; a = a.parentElement) { if (clips(a)) { r = cut(r, box(a)); if (empty(r)) return null; } } return r; };
+  // A text clipped by its own box (a title clamped to one line) shows only what that box shows.
+  // Measured on one store: a search result's title clamped to one line, its hidden second line read as drawn — the
+  // price under it looked 26px from the category above. A line counts when at least half of it shows.
+  for (const t of texts) for (const g of t.rects) { const v = visibleIn(t.el, g, true); if (v && v.bottom - v.top >= (g.bottom - g.top) * 0.5 && !offWindow(t.el)) inks.push({ el: t.el, kind: 'text', r: lineBoxOf(t.el, g), glyph: g }); }
+  // A part drawn scaled — a state, the active slider dot grown 25% — keeps the space its layout gives it: measured at its
+  // laid-out size around the same centre (a translation still moves it: that is where it is drawn).
+  const unscaled = (el, r) => {
+    const t = csOf(el).transform;
+    if (!t || t === 'none' || !(el.offsetWidth > 0) || !(el.offsetHeight > 0)) return r;
+    const [cx, cy] = [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+    const [w, h] = [el.offsetWidth, el.offsetHeight];
+    if (Math.abs(w - r.width) < 0.5 && Math.abs(h - r.height) < 0.5) return r;
+    return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2, width: w, height: h };
+  };
+  for (const m of media) { const r = box(m); if (r.width >= 4 && r.height >= 4 && visibleIn(m, r) && !offWindow(m)) inks.push({ el: m, kind: 'media', r }); }
   // A form control the browser draws itself (a radio, a checkbox, a range) is seen with no CSS of its own.
   for (const c of qa('input, select, textarea, progress, meter')) {
-    if (hidden(c) || c.type === 'hidden' || csOf(c).appearance === 'none' || parseFloat(csOf(c).opacity) < 0.05) continue;
+    if (hidden(c) || c.type === 'hidden' || csOf(c).appearance === 'none' || parseFloat(csOf(c).opacity) < 0.05 || offWindow(c)) continue;
     const r = box(c);
     if (r.width >= 4 && r.height >= 4 && visibleIn(c, r)) inks.push({ el: c, kind: 'media', r });
   }
   const boxInks = [];
   for (const el of qa('body *')) {
-    if (SKIP.has(el.tagName.toUpperCase()) || hidden(el)) continue;
+    if (SKIP.has(el.tagName.toUpperCase()) || hidden(el) || offWindow(el)) continue;
     const p = paintOf(el);
     // A line one side of a box draws (a header's bottom rule, a divider) is an ink of its own: the space either side
     // of it is measured to the line, not across it.
@@ -1142,6 +1281,7 @@
       r = { ...r, width: r.right - r.left, height: r.bottom - r.top };
     }
     if (r.width < 4 || r.height < 4 || !visibleIn(el, r)) continue;
+    r = unscaled(el, r);
     const k = { el, kind: 'box', r };
     inks.push(k);
     boxInks.push(k);
@@ -1176,11 +1316,22 @@
     if (!inScope(p) || /^(TABLE|TBODY|THEAD|TFOOT|TR|SVG|svg|SELECT|PICTURE)$/.test(p.tagName)) continue;
     const pcs = csOf(p);
     if (pcs.display.startsWith('inline') && !/flex|grid/.test(pcs.display)) continue;
-    const kids = Array.from(p.children).filter((c) => ext.has(c) && !outOfFlow(c) && !hidden(c)
+    // A wrapper shown as display: contents draws no box: its children are laid out in this row, among their cousins.
+    // Measured on one store: a slider's two arrows, in such a wrapper with the dots placed between them, read as 64px
+    // "between its parts".
+    if (pcs.display === 'contents') continue;
+    const flatKids = (e) => Array.from(e.children).flatMap((c) => (csOf(c).display === 'contents' ? flatKids(c) : [c]));
+    const kids = flatKids(p).filter((c) => ext.has(c) && !outOfFlow(c) && !hidden(c)
       && (!/^inline$/.test(csOf(c).display) || /flex|grid/.test(pcs.display)));
     if (kids.length < 2) continue;
     const spread = /space-(between|around|evenly)/.test(pcs.justifyContent);
-    for (let i = 1; i < kids.length; i++) {
+    // Words the parent holds itself, between two of its elements, stand between them: the two are not neighbours.
+    // Measured on one store: an order button "[icon] Commander · [total]" read as 114px between its icon and its total.
+    const nodes = Array.from(p.childNodes);
+    const wordAt = nodes.map((n) => n.nodeType === 3 && /[^\s\u200b-\u200d\u2060\ufeff]/u.test(n.nodeValue));
+    const wordsBetween = (x, y) => { const [i0, i1] = [nodes.indexOf(x), nodes.indexOf(y)].sort((m, n) => m - n); if (i0 < 0) return false; for (let k = i0 + 1; k < i1; k++) if (wordAt[k]) return true; return false; };
+    const anyWords = wordAt.some(Boolean);
+    for (let i = 0; i < kids.length; i++) {
       const b = kids[i];
       const eb = ext.get(b);
       let above = null;
@@ -1190,16 +1341,30 @@
       for (let j = i - 1; j >= 0; j--) {
         const ea = ext.get(kids[j]);
         if (eb.top >= ea.bottom - 1 && (!above || ea.bottom > ext.get(above).bottom)) above = kids[j];
-        if (!before && overlapY(eb, ea) > Math.min(eb.bottom - eb.top, ea.bottom - ea.top) * 0.5
-          && (rtl ? eb.right <= ea.left + 1 : eb.left >= ea.right - 1)) before = kids[j];
+      }
+      // The neighbour before it on its row: the nearest one ending before its start, wherever it sits in the markup.
+      for (let j = 0; j < kids.length; j++) {
+        if (j === i) continue;
+        const ea = ext.get(kids[j]);
+        if (overlapY(eb, ea) <= Math.min(eb.bottom - eb.top, ea.bottom - ea.top) * 0.5) continue;
+        if (!(rtl ? eb.right <= ea.left + 1 : eb.left >= ea.right - 1)) continue;
+        if (!before || (rtl ? ea.left < ext.get(before).left : ea.right > ext.get(before).right)) before = kids[j];
       }
       // A flex column that spreads its children, or a child that grows into the free space (a card stretched to its
       // row's height, a button pushed to the bottom), makes the space next to it free space, not a gap.
       const column = /flex/.test(pcs.display) && /column/.test(pcs.flexDirection);
       const grows = (el) => parseFloat(csOf(el).flexGrow) > 0;
       const free = column && (/space-|end|center/.test(pcs.justifyContent) || (above && (grows(above) || grows(b))));
-      if (above && !free) pairs.push({ p, a: above, b, axis: 'y', gap: eb.top - ext.get(above).bottom });
-      if (before && !spread) {
+      if (above && !free && !(anyWords && wordsBetween(above, b))) pairs.push({ p, a: above, b, axis: 'y', gap: eb.top - ext.get(above).bottom });
+      // Parts flowing in one line of text (inline-level, in a block that is no flex or grid) are spaced by the font's word
+      // space, not by a step: measured on one store, two tasting-note chips 5px apart in a sentence.
+      const inLine = !/flex|grid/.test(pcs.display) && /^inline/.test(csOf(b).display) && before && /^inline/.test(csOf(before).display);
+      // An empty part that grows between the two (a header row's spacer pushing the icons to the end) is free space, not a
+      // gap. Measured on one store: 122px "between" a header's search field and its icons.
+      const spacerBetween = before && /flex/.test(pcs.display) && !/column/.test(pcs.flexDirection) && Array.from(p.children).some((c) => c !== b && c !== before && !ext.has(c)
+        && parseFloat(csOf(c).flexGrow) > 0 && box(c).width > 1 && (rtl ? box(c).left >= ext.get(b).right - 1 && box(c).right <= ext.get(before).left + 1 : box(c).left >= ext.get(before).right - 1 && box(c).right <= ext.get(b).left + 1));
+      if (spacerBetween) before = null;
+      if (before && !spread && !inLine && !(anyWords && wordsBetween(before, b))) {
         const ea = ext.get(before);
         const [ba, bb] = [box(before), box(b)];
         const hug = rtl ? Math.abs(ea.left - ba.left) <= 1 && Math.abs(eb.right - bb.right) <= 1 : Math.abs(ea.right - ba.right) <= 1 && Math.abs(eb.left - bb.left) <= 1;
@@ -1231,18 +1396,30 @@
   // free space (a tall hero), not a spacing value. One finding per box, naming each gap and the nearest step.
   const maxStep = Math.max(...STEPS, 64);
   const offStep = new Map();
+  // Parts of one kind, one drawn larger in its state (the active slider dot, scaled up), keep the row's gap: measured
+  // centre to centre, less the smaller part. Measured on one store: dots 8px apart read 7px beside the active one.
+  const stateKind = (el) => sig(el).replace(/\.[a-z0-9_-]*(active|selected|current|checked)[a-z0-9_-]*/gi, '');
+  const gapOf = (pr) => {
+    if (stateKind(pr.a) !== stateKind(pr.b) || sig(pr.a) === sig(pr.b)) return pr.gap;
+    const [ra, rb] = [box(pr.a), box(pr.b)];
+    const [sa, sb] = pr.axis === 'x' ? [ra.width, rb.width] : [ra.height, rb.height];
+    if (Math.abs(sa - sb) <= 0.5 || Math.abs(sa - sb) > 8) return pr.gap;
+    const d = pr.axis === 'x' ? Math.abs((ra.left + ra.right) - (rb.left + rb.right)) / 2 : Math.abs((ra.top + ra.bottom) - (rb.top + rb.bottom)) / 2;
+    return d - Math.min(sa, sb);
+  };
   for (const pr of pairs) {
-    const g = pr.gap;
+    const g = gapOf(pr);
     if (g <= 0.5 || g > maxStep * 2) continue;
     const small = (el) => (isControl(el) || controlBox(el, box(el))) && box(el).height <= 24;
-    const extra = insideControl(pr.p) || (small(pr.a) && small(pr.b)) ? INNER : [TIGHT];
+    const word = (el) => el.children.length === 0 && box(el).height <= 32;
+    const extra = insideControl(pr.p) || (small(pr.a) && small(pr.b)) || (pr.axis === 'x' && word(pr.a) && word(pr.b)) ? INNER : [TIGHT];
     if (onStep(g, extra)) continue;
     const o = offStep.get(pr.p) || [];
     o.push(pr);
     offStep.set(pr.p, o);
   }
   for (const [p, list] of offStep) {
-    const vals = [...new Set(list.map((x) => round(x.gap)))];
+    const vals = [...new Set(list.map((x) => round(gapOf(x))))];
     const first = list[0];
     spacingFlag('L6', describe(p), `${vals.join(', ')}px between its parts (${describe(first.a)} → ${describe(first.b)}${list.length > 1 ? ` and ${list.length - 1} more` : ''}) — not a step of the store at this width (${STEPS.join(' / ')}px); nearest: ${vals.map((v) => stepName(nearest(v))).join(', ')}`,
       { rule: 'off the scale', measured: vals, expected: vals.map((v) => nearest(v)), design: designOf(first.b), at: list.flatMap((x) => [x.a, x.b]) });
@@ -1264,7 +1441,10 @@
     const cs = csOf(el);
     const inner = { left: r.left + parseFloat(cs.borderLeftWidth), right: r.right - parseFloat(cs.borderRightWidth), top: r.top + parseFloat(cs.borderTopWidth) };
     const all = inks.filter((k) => k.el !== el && el.contains(k.el) && k.kind !== 'line');
-    const own = all.filter((k) => k.kind === 'text' && !all.some((o) => o !== k && overlapY(o.r, k.r) > 0 && startOf(o.r) < startOf(k.r) - 1));
+    // Text that starts a row: nothing of the box drawn before it beside its BLOCK (a paragraph's second line, under an
+    // icon's height, still stands beside the icon). Measured on one store: trust boxes read "44px in" past their icon.
+    const blockOf = (e) => { let b = e; while (b.parentElement && b.parentElement !== el) b = b.parentElement; return box(b); };
+    const own = all.filter((k) => (k.kind === 'text' || k.kind === 'media') && !all.some((o) => o !== k && (overlapY(o.r, k.r) > 0 || overlapY(o.r, blockOf(k.el)) > 0) && startOf(o.r) < startOf(k.r) - 1 && !o.el.contains(k.el)));
     if (!own.length) return null;
     return Math.min(...own.map((k) => (rtl ? inner.right - k.r.right : k.r.left - inner.left)));
   };
@@ -1275,7 +1455,8 @@
         spacingFlag('L4', describe(p), `its ${list.length + 1} ${k.endsWith('|y') ? 'stacked' : 'side-by-side'} ${describe(list[0].b)} are ${[...new Set(gaps.map(round))].join(' / ')}px apart — parts of one kind keep one gap: set it once, on their box`,
           { rule: 'one gap', measured: [...new Set(gaps.map(round))], design: designOf(p), at: list.flatMap((x) => [x.a, x.b]) });
       }
-      const boxes2 = [list[0].a, ...list.map((x) => x.b)].filter((el) => paintOf(el).container && !isControl(el));
+      // Boxes of a list (cards), not the page's bands: a full-width section's inset is the page edge and its padding.
+      const boxes2 = [list[0].a, ...list.map((x) => x.b)].filter((el) => paintOf(el).container && !isControl(el) && !(box(el).left <= L0 + 1 && box(el).right >= R0 - 1));
       if (boxes2.length >= 2 && gaps.length) {
         const ins = boxes2.map(insetOf).filter((v) => v !== null);
         const g = Math.min(...gaps);
@@ -1370,7 +1551,7 @@
     if (!ext.has(el) || hidden(el)) continue;
     const p = paintOf(el);
     const r = box(el);
-    if (p.faint && !p.sides.length && !p.shadow && r.width >= 60 && r.height >= 24 && r.width < W - 2) {
+    if (p.faint && !p.sides.length && !p.shadow && r.width >= 60 && r.height >= 24 && r.width < W - 2 && !centresOwn(el)) {
       const inset = startOf(ext.get(el)) - startOf(r);
       const sibs = Array.from(el.parentElement ? el.parentElement.children : []).filter((s) => s !== el && ext.has(s) && !hidden(s) && !paintOf(s).faint);
       const ruler = sibs.length ? Math.min(...sibs.map((s) => startOf(ext.get(s)))) : null;
@@ -1393,7 +1574,11 @@
     for (let i = 0; i < 6; i++) { const only = Array.from(holder.children).filter((c) => ext.has(c) && !outOfFlow(c) && !hidden(c)); if (only.length !== 1) break; holder = only[0]; }
     const kids = Array.from(holder.children).filter((c) => ext.has(c) && !outOfFlow(c) && !hidden(c) && c.tagName !== 'LI' && !centred(c) && !centresOwn(c) && !endAligned(c, c));
     const rowsIn = kids.filter((c) => !kids.some((o) => o !== c && overlapY(ext.get(o), ext.get(c)) > 0 && startOf(ext.get(o)) < startOf(ext.get(c)) - 1));
-    const kidStart = (c) => { if (paintOf(c).container) return startOf(box(c)); const own = inks.filter((k) => c.contains(k.el) && k.kind !== 'line' && !(k.el === c && k.kind === 'box')); return own.length ? Math.min(...own.map((k) => startOf(k.r))) : null; };
+    // A row painted from edge to edge of the box (a table's chosen row, tinted to the frame) is no box standing inside it:
+    // it starts where its content does. Measured on one store: a delivery table's rows, 12px in, read as a second edge
+    // beside the tinted row's paint at 0.
+    const edgeToEdge = (c) => { const b = box(c); return b.left <= inner.left + 1 && b.right >= inner.right - 1; };
+    const kidStart = (c) => { if (paintOf(c).container && !edgeToEdge(c)) return startOf(box(c)); const own = inks.filter((k) => c.contains(k.el) && k.kind !== 'line' && !(k.el === c && k.kind === 'box')); return own.length ? Math.min(...own.map((k) => startOf(k.r))) : null; };
     const bleeds = (c) => inks.some((k) => k.kind === 'media' && c.contains(k.el) && k.r.width >= inner.right - inner.left - 2);
     const at = rowsIn.filter((c) => !bleeds(c)).map((c) => ({ c, d: kidStart(c) })).filter((x) => x.d !== null).map((x) => ({ ...x, d: x.d - startOf(inner) }));
     if (at.length < 2) continue;
@@ -1415,9 +1600,75 @@
     const g = t[0].r;
     const v = Math.min(g.top - k.r.top, k.r.bottom - g.bottom);
     const h = Math.min(g.left - k.r.left, k.r.right - g.right);
+    // A round or square part (an avatar's initials, an icon button) is as tall as it is wide by design: no squish.
+    if (Math.abs(k.r.width - k.r.height) <= 2) continue;
     if (v >= 2 && h < v - 1) {
       spacingFlag('L2', describe(el), `"${wordsOf(el)}" keeps ${round(h)}px beside its text and ${round(v)}px above and below — a control is wider inside than tall (the plugin's control steps: 12 × 16, badge 4 × 8)`,
         { rule: 'control inset', measured: { vertical: round(v), horizontal: round(h) }, design: designOf(el), at: el });
+    }
+  }
+
+  // (d) One line of content sits in the middle of its seen box: the space above what it draws (its text's glyphs, a
+  // photo or icon, a field, a box drawn inside it) equals the space below it, ±2px — measured from the ink, never from
+  // the padding values. A min-height leaves its extra space under the content, in neither padding. Measured on one
+  // store: checkout fields with 12 / 12px padding and a 56px minimum height drew their icon and value 13px under the
+  // top edge and 21px over the bottom one, at every width; the paddings were both steps. A part pinned to a corner (an
+  // absolutely placed badge or close button reaching past the box) is not its content; a field draws its own value.
+  {
+    const groups = new Map();
+    const pinnedIn = (n, host) => {
+      const hb = box(host);
+      for (let a = n; a && a !== host; a = a.parentElement) {
+        if (!/^(absolute|fixed)$/.test(csOf(a).position)) continue;
+        const r = box(a);
+        if (r.top < hb.top + 2 || r.bottom > hb.bottom - 2) return true;
+      }
+      return false;
+    };
+    const fields = qa('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea').filter((c) => !hidden(c));
+    for (const el of qa('body *')) {
+      if (SKIP.has(el.tagName.toUpperCase()) || /^(INPUT|SELECT|TEXTAREA|IMG|VIDEO|PICTURE|CANVAS|IFRAME)$/.test(el.tagName) || hidden(el) || offWindow(el)) continue;
+      const p = paintOf(el);
+      if (!p.container && !(p.sides.includes('Top') && p.sides.includes('Bottom'))) continue;
+      const r = box(el);
+      if (r.height < 24 || r.height > 90 || r.width < 30) continue;
+      const cs = csOf(el);
+      if (clips(el) && el.scrollHeight > el.clientHeight + 1) continue;
+      if (/flex/.test(cs.display) && /column/.test(cs.flexDirection) && cs.alignItems === 'flex-start' && r.height > 60) continue;
+      // Stretched to its row: a card in a row of cards takes the tallest one's height, its content at the top by design.
+      const par = el.parentElement;
+      const pcs2 = par ? csOf(par) : null;
+      if (pcs2 && (/grid/.test(pcs2.display) || (/flex/.test(pcs2.display) && !/column/.test(pcs2.flexDirection))) && /normal|stretch/.test(cs.alignSelf === 'auto' ? pcs2.alignItems : cs.alignSelf)
+        && Array.from(par.children).some((s) => s !== el && !hidden(s) && Math.abs(box(s).top - r.top) < 1 && Math.abs(box(s).height - r.height) < 1)) continue;
+      const own = [];
+      for (const k of inks) {
+        if ((k.el === el && k.kind !== 'text') || !el.contains(k.el) || k.kind === 'line' || pinnedIn(k.el, el)) continue;
+        own.push(k.kind === 'text' ? k.glyph : k.r);
+      }
+      for (const f of fields) if (el.contains(f) && !pinnedIn(f, el)) own.push(box(f));
+      const ink = own.filter((g) => g && g.bottom - g.top > 0.5 && g.right - g.left > 0.5);
+      if (!ink.length) continue;
+      const top = Math.min(...ink.map((g) => g.top));
+      const bot = Math.max(...ink.map((g) => g.bottom));
+      // One line: everything it draws overlaps one row (an icon beside its text), or fits a line's height.
+      const rows = [];
+      for (const g of ink.slice().sort((x, y) => x.top - y.top)) {
+        const last = rows[rows.length - 1];
+        if (last && g.top < last.bottom - 1) last.bottom = Math.max(last.bottom, g.bottom); else rows.push({ top: g.top, bottom: g.bottom });
+      }
+      if (rows.length > 1 && bot - top > 34) continue;
+      const above = top - r.top - parseFloat(cs.borderTopWidth);
+      const below = r.bottom - parseFloat(cs.borderBottomWidth) - bot;
+      if (above < 0 || below < 0 || Math.abs(above - below) <= 2) continue;
+      const key = `${sig(el)}|${round(above)}|${round(below)}`;
+      const g = groups.get(key) || { el, above, below, count: 0, all: [] };
+      g.count++;
+      g.all.push(el);
+      groups.set(key, g);
+    }
+    for (const g of groups.values()) {
+      spacingFlag('L2', describe(g.el), `"${wordsOf(g.el) || describe(g.el)}" sits ${round(g.above)}px under its box's top edge and ${round(g.below)}px over its bottom edge${g.count > 1 ? ` (${g.count} boxes like it)` : ''} — one line of content keeps equal space above and below in its box (±2px): equal padding top and bottom, and a minimum height that centres its content, never one that leaves the extra space on one side`,
+        { rule: 'content in its middle', measured: { above: round(g.above), below: round(g.below) }, expected: 'equal, ±2px', design: designOf(g.el), at: g.all });
     }
   }
 
@@ -1431,12 +1682,40 @@
     if (/flex/.test(pcs.display) && !/column/.test(pcs.flexDirection)) continue;
     if (/grid/.test(pcs.display) && pcs.gridTemplateColumns.split(' ').length > 1) continue;
     if (paintOf(p).container) continue;
-    const kids = Array.from(p.children).filter((c) => ext.has(c) && !outOfFlow(c) && !hidden(c) && c.tagName !== 'LI' && !centred(c) && !centresOwn(c) && !endAligned(c, c) && !paintOf(c).faint);
+    // Words and chips flowing in a line (inline-level parts) make no column; a part whose content sits in a faint box is
+    // L2's finding (the box no one sees), not a second one here.
+    const inFaint = (c) => { let h = c; for (let i = 0; i < 5 && h; i++) { if (paintOf(h).faint) return true; const only = Array.from(h.children).filter((x) => ext.has(x) && !hidden(x)); if (only.length !== 1) return false; h = only[0]; } return false; };
+    const kids = Array.from(p.children).filter((c) => ext.has(c) && !outOfFlow(c) && !hidden(c) && c.tagName !== 'LI' && !centred(c) && !centresOwn(c) && !endAligned(c, c) && !paintOf(c).faint
+      && !/^inline/.test(csOf(c).display) && !inFaint(c));
     if (kids.length < 2) continue;
     // A seen box starts at its painted edge; a band across the page (a footer, a coloured section) at its content,
     // which stands on the page's edge ruler.
     const band = (c) => { const r = box(c); return r.left <= L0 + 1 && r.right >= R0 - 1; };
-    const contentOf = (c) => { const own = inks.filter((k) => c.contains(k.el) && k.kind !== 'line' && !(k.el === c && k.kind === 'box')); return own.length ? { left: Math.min(...own.map((k) => k.r.left)), right: Math.max(...own.map((k) => k.r.right)) } : null; };
+    // A photo or a painted box running from one side of its block to the other starts no ruler: a full-bleed hero is
+    // not where a column's content starts. Measured on one store: every band's photo at 0px made 0 the "ruler", and the
+    // header and the page's title, both at the page edge (48px), read as 48px further in.
+    const spans = (k, c) => band(c) && (k.kind === 'media' || k.kind === 'box') && k.r.right - k.r.left >= box(c).width - 2;
+    // A badge placed over a photo inside it is an overlay (L8 judges it), not where the block starts; content centred in
+    // a band (a topbar's message) keeps no start edge.
+    // Placed absolutely and lying over another of the block's inks (a badge on a photo): an overlay. Placed absolutely
+    // BESIDE the rest (a gallery's thumbnail strip in its own column) is part of the block. Measured on one store: a quick
+    // view's gallery read as starting 96px in, past its thumbnails.
+    const placedIn = (k, c) => {
+      for (let a = k.el; a && a !== c; a = a.parentElement) {
+        if (!outOfFlow(a)) continue;
+        const ra = box(a);
+        return inks.some((o) => c.contains(o.el) && !a.contains(o.el) && o.kind !== 'line' && overlapX(o.r, ra) > 1 && overlapY(o.r, ra) > 1);
+      }
+      return false;
+    };
+    const contentOf = (c) => {
+      const own = inks.filter((k) => c.contains(k.el) && k.kind !== 'line' && !(k.el === c && k.kind === 'box') && !spans(k, c) && !placedIn(k, c));
+      if (!own.length) return null;
+      const r = { left: Math.min(...own.map((k) => k.r.left)), right: Math.max(...own.map((k) => k.r.right)) };
+      const b = box(c);
+      if (b.left <= L0 + 1 && b.right >= R0 - 1 && r.right - r.left < b.width * 0.9 && Math.abs((r.left - b.left) - (b.right - r.right)) <= 4) return null;
+      return r;
+    };
     const startAt = (c) => { if (!paintOf(c).container) { const r = contentOf(c); return r ? startOf(r) : null; } if (!band(c)) return startOf(box(c)); const r = contentOf(c); return r ? startOf(r) : null; };
     const xs = kids.map(startAt);
     if (xs.filter((x) => x !== null).length < 2) continue;
@@ -1448,7 +1727,7 @@
     const insideEdges = kids.filter((c, i) => paintOf(c).container && xs[i] !== null && Math.abs(xs[i] - mode) <= 2)
       .map((c) => { const r = contentOf(c); return r ? startOf(r) : null; }).filter((x) => x !== null);
     kids.forEach((c, i) => {
-      if (xs[i] === null || Math.abs(xs[i] - mode) <= 2 || (!paintOf(c).container && insideEdges.some((x) => Math.abs(xs[i] - x) <= 2))) return;
+      if (xs[i] === null || Math.abs(xs[i] - mode) <= 2 || onRuler(xs[i]) || (!paintOf(c).container && insideEdges.some((x) => Math.abs(xs[i] - x) <= 2))) return;
       spacingFlag('L5', describe(c), `${c.firstElementChild || ext.has(c) ? `"${wordsOf(c)}"` : describe(c)} starts ${round(Math.abs(xs[i] - mode))}px ${xs[i] > mode ? 'further in than' : 'outside'} the edge the rest of its column starts on — one column, one ruler`,
         { rule: 'column ruler', measured: round(xs[i]), expected: mode, design: designOf(c), at: c });
     });
@@ -1605,6 +1884,8 @@
   const lowContrast = new Map();
   for (const t of texts) {
     if (t.el.closest('[class*="logo" i], [id*="logo" i], .site-title, a[rel="home"], :disabled, [aria-disabled="true"]')) continue;
+    // Symbols alone (a row of stars, an arrow) are a graphic, not text: WCAG 1.4.3 does not judge them.
+    if (!/[\p{L}\p{N}]/u.test(t.node.nodeValue)) continue;
     const cs = getComputedStyle(t.el);
     const fg = parseColour(cs.color);
     if (!fg || fg.a < 0.1) continue;
