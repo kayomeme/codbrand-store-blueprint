@@ -46,7 +46,7 @@ const API = `${SITE}/wp-json/cl-api/v1`;
 const today = new Date().toISOString().slice(0, 10);
 const OUT = opt('--out', join(process.cwd(), `live-check-${new URL(SITE).hostname}-${today}`));
 const WIDTHS = String(opt('--widths', '390,768,1024,1440')).split(',').map(Number).filter((n) => n > 0);
-const ONLY = opt('--only') ? String(opt('--only')).split(',').map((u) => u.trim().replace(/\/+$/, '')) : null;
+const ONLY = opt('--only') ? String(opt('--only')).split(',').map((u) => u.trim().replace(/\/+$/, '')).filter(Boolean) : null;
 const STRIPS = !argv.includes('--no-strips');
 const PHONE_BELOW = 768;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -108,11 +108,13 @@ const targets = [];
 const addTarget = (url, type) => {
   if (!url) return;
   const u = String(url).replace(/\/+$/, '') || SITE;
-  if (ONLY && !ONLY.includes(u.split('?')[0])) return;
+  // By the page's path: "/thankyou/?id=…" is the page "/thankyou" (measured: an order's thank-you page was dropped).
+  if (ONLY && !ONLY.some((o) => pathKey(o) === pathKey(u))) return;
   if (targets.some((t) => t.url === u)) { targets.find((t) => t.url === u).type ||= type; return; }
   targets.push({ url: u, type });
 };
 const notMeasured = [];
+const pathKey = (u) => String(u).split(/[?#]/)[0].replace(/\/+$/, '');
 addTarget(SITE, 'home');
 const storeRes = await call('stores/1');
 const store = rowsOf(storeRes.body)?.[0] ?? storeRes.body?.data ?? storeRes.body;
@@ -144,7 +146,7 @@ if (aff.status === 200 && String((rowsOf(aff.body)?.[0] ?? aff.body)?.is_active 
   }
 }
 addTarget(`${SITE}/live-check-missing-page-${Date.now()}`, '404');
-for (const u of ONLY || []) if (!targets.some((t) => t.url === u)) targets.push({ url: u, type: /\/product\/[^/]+$/.test(u) ? 'product' : 'page' });
+for (const u of ONLY || []) if (!targets.some((t) => pathKey(t.url) === pathKey(u))) targets.push({ url: u, type: /\/product\/[^/]+$/.test(u) ? 'product' : 'page' });
 
 // ── Chrome ────────────────────────────────────────────────────────────────────────────────────
 const CANDIDATES = [process.env.CHROME,
@@ -202,6 +204,14 @@ async function open(url, width) {
   await send('Page.navigate', { url });
   for (let i = 0; i < 150 && !events.includes('Page.loadEventFired'); i++) await sleep(200);
   await sleep(2500);
+  // Wait until the page has finished laying itself out: fonts in, a menu that measures itself done (the plugin marks it
+  // ready), the header's parts still for 300ms. Measured on one store: the header's ruler read 205px on 4 loads of 10 —
+  // its links were still being moved into "More".
+  await evaluate(`(async () => { const t0 = Date.now(); try { await document.fonts.ready; } catch (e) {}
+    const shot = () => Array.from(document.querySelectorAll('header *, .cl-header-container *')).slice(0, 200).map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.width); }).join(';');
+    let last = shot();
+    while (Date.now() - t0 < 4000) { await new Promise((r) => setTimeout(r, 300)); const now = shot(); if (now === last && !document.querySelector('.cl_flexnav:not(.cl-nav-ready)')) break; last = now; }
+    return 1; })()`);
   await send('Emulation.resetPageScaleFactor');
   // Through the page and back, so lazy photos load.
   await evaluate('(async () => { for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight * 0.8) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 250)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 600)); return 1; })()');
@@ -308,6 +318,8 @@ const MARK = (name) => `(() => { ${PANEL_TEST} const before = window.__clBefore 
   const top = fresh.filter((el) => !fresh.some((o) => o !== el && o.contains(el)) && (/[\\p{L}\\p{N}]/u.test(el.innerText || '') || el.querySelector('input:not([type="hidden"]), select, textarea')));
   const pick = top.sort((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return rb.width * rb.height - ra.width * ra.height; })[0];
   if (!pick) return false; pick.setAttribute('data-cl-open', ${JSON.stringify(name)}); return true; })()`;
+// An order form drawn on the product page itself (express checkout): there is no panel to open.
+const ORDER_FORM_ON_PAGE = `!!Array.from(document.querySelectorAll('.form-entry-field, #cl_shipping_rates')).find((e) => e.getBoundingClientRect().height > 0)`;
 // Which panel adding to cart opened: a checkout pop-up holds the order form; a cart drawer holds the lines.
 const PANEL_KIND = `(() => { const W = innerWidth; const open = Array.from(document.querySelectorAll('body *')).filter((el) => { const cs = getComputedStyle(el); if (cs.position !== 'fixed' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return false; const r = el.getBoundingClientRect(); return r.width >= 200 && r.height >= 200 && r.left < W && r.right > 0 && r.top < innerHeight && r.bottom > 0; });
   return open.some((p) => p.querySelector('.form-entry-field, #cl_shipping_rates, [cl-block="shipping_rates"], input[type="tel"], .cl_checkout_modal') || p.classList.contains('cl_checkout_modal')) ? 'checkout popup' : open.length ? 'cart drawer' : null; })()`;
@@ -357,6 +369,9 @@ for (const t of targets) {
         await sleep(4500);
         if (go && await evaluate(PANEL_KIND) === 'checkout popup') { const c = await measure(t, width, null, 'checkout popup'); opened('checkout popup'); if (!c.error) entry.runs.push(c); }
         else missed('checkout popup', 'not a pop-up on this store (or not opened)');
+      } else if (!hit && await evaluate(ORDER_FORM_ON_PAGE)) {
+        // The order form is on the product page itself (express checkout): measured with the page, no panel to open.
+        missed('cart drawer', 'none: the order form is on the product page');
       } else missed('cart drawer', hit ? 'clicked add to cart, no panel opened (it may open a page)' : 'no add-to-cart button found');
     }
   }
