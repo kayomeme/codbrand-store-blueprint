@@ -13,7 +13,7 @@ A spacing fault is never fixed with a rule of its own: it is a law broken, and t
 | **inline** | horizontal space between two things |
 | **edge** | the page's side space: the window's edge to the content |
 | **ruler** | a vertical line content starts on — the edge ruler (where the header's content starts) and its mirror at the end, plus a reading column the blueprint records |
-| **ink** | what the eye sees: a line of text (the line box of the block it sits in — a small link inside a list item takes the item's line), a photo or icon, a painted box. Space is measured between inks, never between element boxes: a link's padding is no ink, so the space it adds is space |
+| **ink** | what the eye sees: a line of text (the line box of the block it sits in; a link laid out on its own — inline-block, inline-flex — keeps its own line, and the strut its list item adds under it is space nothing draws), a photo or icon (a photo in a layer placed over its whole box is that box's), a painted box, a line (a 1px border, however thin a phone's device ratio draws it). What a scrolling strip hides is no ink, nor is a third party's ad. Space is measured between inks, never between element boxes: a link's padding is no ink, so the space it adds is space. A row whose items are centred on one line starts and ends with its tallest item |
 
 ## The steps are the store's Spacing designs
 
@@ -111,8 +111,10 @@ counts only when the laws pass at every width in the same run.
 sees it (a phone's user agent and touch below 768: the store prints other HTML for phones, and rules for touch
 screens apply only there), with collapsibles open and closed, each overlay open and hover / focus forced, and saves
 each result and its annotated strips. The overlays it opens: the cart drawer and the checkout pop-up (adding a
-product), a quick view and a card's options panel (a listing), the search panel and, on a phone, the menu (home); one
-it could not open is named NOT MEASURED, and `handover.mjs` fails it. It reads the store's Spacing designs and the blueprint's `spacing` itself.
+product), a quick view and a card's options panel (a listing), a listing's filter (one dropdown at a time, or the
+drawer on a phone), the search panel and, on a phone, the menu (home); one it could not open is named NOT MEASURED,
+and `handover.mjs` fails it. Cart and checkout are measured last, with a product in the cart. It reads the store's
+Spacing designs and the blueprint's `spacing` itself.
 Open **every strip** it writes: the boxes, gaps and rulers are drawn on the page, findings in red.
 
 **`scripts/joins.js` by hand**, when the runner cannot open the store (a host's bot check): paste it into the page
@@ -121,7 +123,9 @@ line_length }` set first. At an exact width, measure inside a same-origin `<ifra
 `max-width: none` (a theme's `iframe { max-width: 100% }` clamps it), and at 768 and under put
 `html { scrollbar-width: none }` in the frame (phones and tablets have overlay scrollbars); read back `innerWidth` and
 `documentElement.clientWidth` before trusting the run. The result says when the run was not a phone browser or not a
-touch screen: a phone measured that way is not proof.
+touch screen: a phone measured that way is not proof. Move the mouse off the page first — a control under it is
+measured in its hover look (the result names it, `hovered`) — and with an overlay open, say so
+(`window.CL_JOINS_OPEN = "<its name>"`): it is then judged alone, not against the page under its veil.
 
 A finding carries its law, its rule, the two inks, what was measured and what was expected, the step, and the design
 it belongs to (`cl-design`). **A finding stays only with an id**: `{ "check", "where", "ledger": "<id>" }` for a known

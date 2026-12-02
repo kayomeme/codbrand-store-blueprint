@@ -29,7 +29,7 @@
  *                        labels than what came before; a box's inset no larger than the space between boxes.
  *                        Measured: footer links 38px apart under a heading 28px away.
  *   L4 same job          siblings of one kind keep one gap; columns side by side keep one item gap; collapsibles in one
- *                        stack share one look (header, chevron, divider, gap, body padding).
+ *                        stack share one look (header, chevron, divider, gap, the space inside the body).
  *   L5 rulers            the header, trail, page title and footer on the page edge; the blocks of one column on one
  *                        edge (or one inset inside a seen box); logical in a right-to-left store. Measured: header,
  *                        trail and title at 72, 48 and 64px.
@@ -62,6 +62,7 @@
   'use strict';
 
   const W = document.documentElement.clientWidth || window.innerWidth;
+  const VIEW = { width: window.innerWidth, height: window.innerHeight }; // read before anything is drawn
   // The page's content box, from L0 to R0. A classic scrollbar sits on the LEFT of a right-to-left page in Chrome on
   // Windows and in any same-origin frame, so the content runs from 15px to the window's right edge. Measured from
   // 0 … clientWidth on such a store (set to right-to-left), the header was "15px past the window's right edge" and
@@ -109,16 +110,26 @@
     return false;
   };
   // A third party's ad (Google's auto ads: a chip put inline in a footer's text, boxes in a listing, anchor and
-  // vignette frames) is not the store's: never measured. Measured on one store: an ad chip hanging 1px under a line.
-  const AD = 'ins.adsbygoogle, [class*="adsbygoogle"], .google-auto-placed, [id^="aswift_"], [id^="google_ads_"], iframe[src*="googlesyndication"], iframe[src*="doubleclick"], [data-google-query-id], [data-ad-slot], [data-anchor-status], [data-vignette-loaded]';
+  // vignette frames, its "related searches" and shopping chips) is not the store's: never measured. Measured on one
+  // store: an ad chip hanging 1px under a line; a "related searches" chip read as a small target.
+  const AD = 'ins.adsbygoogle, [class*="adsbygoogle"], .google-auto-placed, [id^="aswift_"], [id^="google_ads_"], iframe[src*="googlesyndication"], iframe[src*="doubleclick"], [data-google-query-id], [data-ad-slot], [data-anchor-status], [data-vignette-loaded], [class*="google-anno"], [id^="google-anno"], [class*="goog-rentr"], [data-google-ad-efd], #google_pedestal_container, #google_esf';
   const isAd = (el) => !!(el && el.closest && el.closest(AD));
-  // Moving content (a topbar's scrolling message): where it starts changes every frame, so it keeps no ruler.
+  // Moving content (a topbar's scrolling message, a message sliding in): where it starts changes every frame, so it
+  // keeps no ruler. Any running animation or transition of it, or of a box it sits in.
+  const runningOn = new Set();
+  try {
+    for (const a of document.getAnimations()) {
+      const t = a.effect && a.effect.target;
+      // a transition moves it only when it changes where it is (a colour fading on a button does not)
+      if (t && a.playState === 'running' && (typeof a.transitionProperty !== 'string' || /transform|translate|left|right|top|margin|inset/.test(a.transitionProperty))) runningOn.add(t);
+    }
+  } catch (e) { /* an old browser */ }
   const movingMemo = new Map();
   const moving = (el) => {
     if (!el) return false;
     if (movingMemo.has(el)) return movingMemo.get(el);
     let v = false;
-    for (let a = el; a && a !== document.body; a = a.parentElement) { const cs = getComputedStyle(a); if (cs.animationName && cs.animationName !== 'none' && cs.animationPlayState !== 'paused' && parseFloat(cs.animationDuration) > 0) { v = true; break; } }
+    for (let a = el; a && a !== document.body; a = a.parentElement) { const cs = getComputedStyle(a); if (runningOn.has(a) || (cs.animationName && cs.animationName !== 'none' && cs.animationPlayState !== 'paused' && parseFloat(cs.animationDuration) > 0)) { v = true; break; } }
     movingMemo.set(el, v);
     return v;
   };
@@ -660,19 +671,30 @@
     const r = box(svg);
     return { size: round(Math.max(r.width, r.height)), colour: paint && paint.a > 0.05 ? paint : null };
   };
-  // The body's padding, open only: the first element after the header, or the single wrapper inside it
-  // that carries the padding.
+  // The space inside the body, open only, as seen: from the header's bottom to the first thing the body draws, and from
+  // the block's start side to it. The same space set as the body's padding or as a margin on its first text is one look.
+  // Measured on one store: an order summary (its body's padding) and a custom block (a margin on its text), the same
+  // visible space, read as two looks.
   const bodyPaddingOf = (c) => {
     if (!c.open) return null;
     let body = c.header.nextElementSibling;
     while (body && !isShown(body)) body = body.nextElementSibling;
-    for (let depth = 0; body && depth < 4; depth++) {
-      const cs = getComputedStyle(body);
-      const pad = { top: round(parseFloat(cs.paddingTop)), left: round(parseFloat(cs.paddingLeft)) };
-      if (pad.top || pad.left || body.children.length !== 1) return pad;
-      body = body.firstElementChild;
+    if (!body) return null;
+    const rs = [];
+    const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!/\S/.test(n.nodeValue) || !isShown(n.parentElement)) continue;
+      const g = document.createRange();
+      g.selectNodeContents(n);
+      for (const x of g.getClientRects()) if (x.width > 0.5 && x.height > 0.5) rs.push(x);
     }
-    return body ? { top: 0, left: 0 } : null;
+    for (const m of qa('img, svg, video, input:not([type="hidden"]), select, textarea, button', body)) if (isShown(m) && !(m.parentElement && m.parentElement.closest('svg'))) rs.push(box(m));
+    if (!rs.length) return { top: 0, left: 0 };
+    const hb = box(c.header);
+    const cb = box(c.el);
+    const rightToLeft = getComputedStyle(c.el).direction === 'rtl';
+    return { top: round(Math.min(...rs.map((x) => x.top)) - hb.bottom),
+      left: round(rightToLeft ? cb.right - Math.max(...rs.map((x) => x.right)) : Math.min(...rs.map((x) => x.left)) - cb.left) };
   };
   const PROPS_LOOK = [
     { key: 'header', label: 'header', show: (v) => `${v}px`, eq: (a, b) => Math.abs(a - b) <= 2 },
@@ -681,7 +703,7 @@
     { key: 'divider', label: 'divider under the header', show: (v) => v, eq: (a, b) => a === b },
     { key: 'join', label: 'rule above it', show: (v) => v, eq: (a, b) => a === b },
     { key: 'gap', label: 'gap above', show: (v) => `${v}px`, eq: (a, b) => Math.abs(a - b) <= 2 },
-    { key: 'body', label: 'body padding', show: (v) => (v.top === v.left ? `${v.top}px` : `${v.top}px top, ${v.left}px left`),
+    { key: 'body', label: 'space inside the body', show: (v) => (v.top === v.left ? `${v.top}px` : `${v.top}px top, ${v.left}px left`),
       eq: (a, b) => Math.abs(a.top - b.top) <= 2 && Math.abs(a.left - b.left) <= 2 },
   ];
   for (const stack of stacks) {
@@ -734,7 +756,10 @@
     const r = box(el);
     const cs = getComputedStyle(el);
     const clip = (String(cs.clip || '').match(/-?[\d.]+(?=px)/g) || []).map(Number);
-    return r.width < 2 || r.height < 2 || r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0
+    // Under 2px across is not seen (a screen-reader-only text, a 1 × 1 skip link) — unless it draws a line: a divider
+    // whose box is its 1px border (0.74px at a phone's device ratio 2.7) is a line on the page.
+    const line = Math.max(r.width, r.height) >= 4 && (paints(cs) || ['Top', 'Right', 'Bottom', 'Left'].some((sd) => edge(cs, sd)));
+    return ((r.width < 2 || r.height < 2) && !line) || r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0
       || r.left + window.scrollX >= Math.max(document.documentElement.scrollWidth, window.innerWidth)
       || (clip.length === 4 && (clip[1] - clip[3] <= 1 || clip[2] - clip[0] <= 1)) || /^inset\((50|100)%/.test(cs.clipPath);
   };
@@ -858,7 +883,7 @@
       // A label is a target of its own only over a hidden control; over a visible one it is part of that
       // control's target, judged with it.
       if (el.tagName === 'LABEL' && !(el.control && unseen(el.control))) continue;
-      if (unseen(el) || inClosedPanel(el) || getComputedStyle(el).pointerEvents === 'none') continue;
+      if (unseen(el) || inClosedPanel(el) || isAd(el) || getComputedStyle(el).pointerEvents === 'none') continue;
       if (el.tagName === 'A' && inRunningText(el)) continue;
       const parts = [el, ...Array.from(el.labels || []).filter((l) => !unseen(l))].map((p) => ({ el: p, r: hitBox(p) }));
       if (parts.some((p) => big(p.r)) || big(stretched(el)) || big(forwardBox(el)) || doneBeside(el)) continue;
@@ -1155,15 +1180,12 @@
   // The line is placed on its block's own grid — the content top plus whole line heights — since a glyph box is
   // rounded and drifts by up to a pixel (32px of space read as 33). Where the grid does not hold the glyphs (mixed
   // sizes, a 'normal' line height), the glyphs plus the half-leading.
-  // The block is the text's block container: an inline wrapper that draws nothing above or below it (a link shown as
-  // inline-flex inside a list item, with no padding, border or paint) is part of its parent's line. Measured on one
-  // store: footer links 16px apart (the list's gap) read 19px — each 13px link sat 3px down in its item's 16px line.
-  const flat = (b) => {
-    const cs = csOf(b);
-    return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) < 0.5
-      && !paints(cs) && cs.boxShadow === 'none' && !/^(BUTTON|INPUT|SELECT|TEXTAREA|IMG|SVG)$/i.test(b.tagName);
-  };
-  const climbs = (b) => { const d = csOf(b).display; return /^inline/.test(d) && (!/^inline-(block|flex|grid|table)$/.test(d) || flat(b)); };
+  // The block is the text's block container: an inline wrapper (a span, a plain link) is part of its parent's line. An
+  // inline box laid out on its own (inline-block, inline-flex) is its own block: the room its parent's line keeps around
+  // it — the line's strut under its baseline — is space nothing draws, and it is read. Measured on one store: footer
+  // links in list items, each item 1–3px taller than its link, read 16 apart (the items' gap) while the links stood 17–19
+  // apart; the store's drawing showed the extra pixels, and taking the strut out (each item exactly its link) closed it.
+  const climbs = (b) => { const d = csOf(b).display; return /^inline/.test(d) && !/^inline-(block|flex|grid|table)$/.test(d); };
   // A block's rows: the text and inline boxes it lays out, merged where they overlap one under the other.
   const rowsMemo = new Map();
   const rowsOf = (blk) => {
@@ -1209,16 +1231,17 @@
         return { left: r.left, right: r.right, top, bottom, width: r.width, height: bottom - top };
       }
     }
+    // A 'normal' line height is the font's own: the glyph box is the line (no half-leading to add). Measured on one store:
+    // a 16px text at 'normal', estimated at 1.2 × its size, read the space under it as 49 for 48 (and 23 for 24 above it).
     let own = parseFloat(csOf(el).lineHeight);
-    if (Number.isNaN(own)) own = parseFloat(csOf(el).fontSize) * 1.2;
+    if (Number.isNaN(own)) own = r.height;
     const extra = (own - r.height) / 2;
     return { left: r.left, right: r.right, top: r.top - extra, bottom: r.bottom + extra, width: r.width, height: r.height + 2 * extra };
   };
   // Then out through the wrappers that hold only this line: while a wrapper draws nothing above or below (no padding,
-  // border, paint or shadow there), its parent's content box is the line when it is barely taller than it — a
-  // baseline's descent, a strut, not a second row. What CSS spaces is that box: measured on one store, contact lines 8px
-  // apart (their column's gap) read 10px — each line's text sat in a flex label, in an inline-flex wrapper, in an item
-  // 2px taller than the line.
+  // border, paint or shadow there), its parent's content box is the line when it is barely taller than it. Never out of
+  // an inline box laid out on its own (inline-block, inline-flex): its parent's extra height around it is the line's
+  // strut, space nothing draws (above).
   const flatY = (b) => {
     const cs = csOf(b);
     return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) < 0.5
@@ -1231,6 +1254,7 @@
     let top = line.top;
     let bottom = line.bottom;
     for (let a = blk; a.parentElement && a.parentElement !== document.body && flatY(a); a = a.parentElement) {
+      if (/^inline-(block|flex|grid|table)$/.test(csOf(a).display)) break;
       const p = a.parentElement;
       const pcs = csOf(p);
       if (/^(absolute|fixed)$/.test(pcs.position)) break;
@@ -1244,7 +1268,9 @@
     return { left: r.left, right: r.right, top, bottom, width: r.width, height: bottom - top };
   };
   const cut = (r, c) => ({ left: Math.max(r.left, c.left), right: Math.min(r.right, c.right), top: Math.max(r.top, c.top), bottom: Math.min(r.bottom, c.bottom) });
-  const empty = (r) => r.right - r.left < 1 || r.bottom - r.top < 1;
+  // Empty: under one device pixel. At a phone's device ratio a 1px line draws thinner than 1 CSS px (0.74 at 2.7).
+  const PX = Math.min(1, 1 / (window.devicePixelRatio || 1)) * 0.9;
+  const empty = (r) => r.right - r.left < PX || r.bottom - r.top < PX;
   const outOfFlow = (el) => /^(absolute|fixed)$/.test(csOf(el).position);
   const clips = (el) => csOf(el).overflowX !== 'visible' || csOf(el).overflowY !== 'visible';
   // The inks. Text by line; photos, icons and videos; painted boxes (seen as boxes, by L2). Never inks: anything
@@ -1265,7 +1291,11 @@
     if (Math.abs(w - r.width) < 0.5 && Math.abs(h - r.height) < 0.5) return r;
     return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2, width: w, height: h };
   };
-  for (const m of media) { const r = box(m); if (r.width >= 4 && r.height >= 4 && visibleIn(m, r) && !offWindow(m)) inks.push({ el: m, kind: 'media', r }); }
+  // A photo or a painted box inside a strip that scrolls is seen only where the strip shows it. Measured on one store: a
+  // row of offers scrolled to its third tile read "starts 150px outside the edge" — the first tile, out of the strip.
+  const scrolls = (a) => { const cs = csOf(a); return /auto|scroll/.test(cs.overflowX + cs.overflowY) || ((cs.overflowX !== 'visible' || cs.overflowY !== 'visible') && (a.scrollWidth > a.clientWidth + 1 || a.scrollHeight > a.clientHeight + 1)); };
+  const shownIn = (el, r) => { for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) if (scrolls(a)) { const c = cut(r, box(a)); if (empty(c)) return null; r = { ...c, width: c.right - c.left, height: c.bottom - c.top }; } return r; };
+  for (const m of media) { const r0 = box(m); const r = r0.width >= 4 && r0.height >= 4 && visibleIn(m, r0) && !offWindow(m) ? shownIn(m, r0) : null; if (r) inks.push({ el: m, kind: 'media', r }); }
   // A form control the browser draws itself (a radio, a checkbox, a range) is seen with no CSS of its own.
   for (const c of qa('input, select, textarea, progress, meter')) {
     if (hidden(c) || c.type === 'hidden' || csOf(c).appearance === 'none' || parseFloat(csOf(c).opacity) < 0.05 || offWindow(c)) continue;
@@ -1285,7 +1315,7 @@
         const w = parseFloat(cs[`border${s}Width`]);
         const lr = s === 'Top' ? { left: r.left, right: r.right, top: r.top, bottom: r.top + w } : s === 'Bottom' ? { left: r.left, right: r.right, top: r.bottom - w, bottom: r.bottom }
           : s === 'Left' ? { left: r.left, right: r.left + w, top: r.top, bottom: r.bottom } : { left: r.right - w, right: r.right, top: r.top, bottom: r.bottom };
-        if (r.width >= 4 && r.height >= 1 && visibleIn(el, lr)) inks.push({ el, kind: 'line', r: { ...lr, width: lr.right - lr.left, height: lr.bottom - lr.top } });
+        if (Math.max(r.width, r.height) >= 4 && Math.min(r.width, r.height) >= PX && visibleIn(el, lr)) inks.push({ el, kind: 'line', r: { ...lr, width: lr.right - lr.left, height: lr.bottom - lr.top } });
       }
       continue;
     }
@@ -1301,7 +1331,8 @@
       r = { ...r, width: r.right - r.left, height: r.bottom - r.top };
     }
     if (r.width < 4 || r.height < 4 || !visibleIn(el, r)) continue;
-    r = unscaled(el, r);
+    r = shownIn(el, unscaled(el, r));
+    if (!r) continue;
     const k = { el, kind: 'box', r };
     inks.push(k);
     boxInks.push(k);
@@ -1320,16 +1351,58 @@
   }
   // Each element's ink extent: the union of the inks inside it that flow with it (an absolutely placed overlay and what
   // a clipping box hides are left out of its ancestors').
+  // A photo in a layer placed over the whole of its box (a before / after block: two photos, each absolutely placed over
+  // the stage that gives them their shape) is that box's content. Measured on one store: a section measured from the
+  // text beside a 633 × 474px photo it did not see — 124px "between its parts", its text "298px further in".
+  const coversHost = (a) => {
+    if (csOf(a).position !== 'absolute') return false;
+    const h = a.offsetParent;
+    if (!h || h === document.body || h === document.documentElement) return false;
+    const [ra, rh] = [box(a), box(h)];
+    return rh.width >= 24 && rh.height >= 24 && overlapX(ra, rh) >= rh.width * 0.95 && overlapY(ra, rh) >= rh.height * 0.95;
+  };
   const ext = new Map();
   for (const k of inks) {
     let r = { left: k.r.left, right: k.r.right, top: k.r.top, bottom: k.r.bottom };
     for (let a = k.el; a && a !== document.documentElement; a = a.parentElement) {
       const e = ext.get(a);
       if (!e) ext.set(a, { ...r }); else { e.left = Math.min(e.left, r.left); e.right = Math.max(e.right, r.right); e.top = Math.min(e.top, r.top); e.bottom = Math.max(e.bottom, r.bottom); }
-      if (outOfFlow(a)) break;
+      if (outOfFlow(a) && !(k.kind === 'media' && coversHost(a))) break;
       if (a !== k.el && clips(a)) { r = cut(r, box(a)); if (empty(r)) break; }
     }
   }
+  // A row whose items are centred on their line (align-items: center) starts and ends with its tallest item: a shorter
+  // one sits where centring puts it — an offset the centring law judges, not a space. So the space above or under such a
+  // row is read from its tallest item. Measured on two stores: a page-number row's "Page 1 sur 2" (16px) 1px over its
+  // buttons' text read the space above the row as 23 for 24; a listing header's link centred beside its 44px arrows read
+  // 28px under the title, the arrows 16.
+  const centredRow = (r) => { const cs = csOf(r); return /flex/.test(cs.display) && !/column/.test(cs.flexDirection) && /center/.test(cs.alignItems); };
+  const itemsMemo = new Map();
+  const itemsOf = (row) => {
+    if (itemsMemo.has(row)) return itemsMemo.get(row);
+    const items = Array.from(row.children).filter((c) => !outOfFlow(c) && !hidden(c) && /^(auto|center|normal)$/.test(csOf(c).alignSelf)).map((c) => ({ r: box(c), ink: ext.has(c) }));
+    for (const k of inks) if (k.el === row && k.kind === 'text') items.push({ r: k.r, ink: true });
+    itemsMemo.set(row, items);
+    return items;
+  };
+  const shorterOnLine = (row, r) => itemsOf(row).some((o) => o.ink && o.r.height > r.height + 1 && Math.abs((o.r.top + o.r.bottom) / 2 - (r.top + r.bottom) / 2) <= 1.5);
+  // The extent each element shows ABOVE and UNDER: the same inks, less a shorter item's of a centred row (for that row
+  // and what holds it).
+  const yext = new Map();
+  for (const k of inks) {
+    let r = { top: k.r.top, bottom: k.r.bottom, left: k.r.left, right: k.r.right };
+    let lifted = k.kind === 'text' && centredRow(k.el) && shorterOnLine(k.el, k.r);
+    for (let a = k.el; a && a !== document.documentElement && !lifted; a = a.parentElement) {
+      const e = yext.get(a);
+      if (!e) yext.set(a, { top: r.top, bottom: r.bottom }); else { e.top = Math.min(e.top, r.top); e.bottom = Math.max(e.bottom, r.bottom); }
+      if (outOfFlow(a) && !(k.kind === 'media' && coversHost(a))) break;
+      if (a !== k.el && clips(a)) { r = cut(r, box(a)); if (empty(r)) break; }
+      const up = a.parentElement;
+      if (up && centredRow(up) && !outOfFlow(a) && shorterOnLine(up, box(a))) lifted = true;
+    }
+  }
+  const yTop = (el) => (yext.get(el) || ext.get(el)).top;
+  const yBottom = (el) => (yext.get(el) || ext.get(el)).bottom;
   const sig = (el) => `${el.tagName}.${typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter((c) => !/\d/.test(c)).sort().join('.') : ''}`;
   const isControl = (el) => /^(A|BUTTON|INPUT|SELECT|TEXTAREA|LABEL|SUMMARY)$/.test(el.tagName) || /^(button|link|tab|switch|checkbox|radio|option|menuitem)$/.test(el.getAttribute('role') || '');
   const insideControl = (el) => !!el.closest('a, button, label, summary, [role="button"]');
@@ -1386,6 +1459,10 @@
     const wordAt = nodes.map((n) => n.nodeType === 3 && /[^\s\u200b-\u200d\u2060\ufeff]/u.test(n.nodeValue));
     const wordsBetween = (x, y) => { const [i0, i1] = [nodes.indexOf(x), nodes.indexOf(y)].sort((m, n) => m - n); if (i0 < 0) return false; for (let k = i0 + 1; k < i1; k++) if (wordAt[k]) return true; return false; };
     const anyWords = wordAt.some(Boolean);
+    // An ad placed between two of its parts (Google's auto ads in a grid of cards) holds them apart: they are not neighbours.
+    // Measured on one store: cards stacked 68 / 316px apart on a phone, an ad between them.
+    const all = Array.from(p.children);
+    const adBetween = (x, y) => { const [i0, i1] = [all.indexOf(x), all.indexOf(y)].sort((m, n) => m - n); if (i0 < 0) return false; for (let k = i0 + 1; k < i1; k++) if (isAd(all[k]) && isShown(all[k])) return true; return false; };
     for (let i = 0; i < kids.length; i++) {
       const b = kids[i];
       const eb = ext.get(b);
@@ -1410,7 +1487,9 @@
       const column = /flex/.test(pcs.display) && /column/.test(pcs.flexDirection);
       const grows = (el) => parseFloat(csOf(el).flexGrow) > 0;
       const free = column && (/space-|end|center/.test(pcs.justifyContent) || (above && (grows(above) || grows(b))));
-      if (above && !free && !(anyWords && wordsBetween(above, b))) pairs.push({ p, a: above, b, axis: 'y', gap: eb.top - ext.get(above).bottom - (column ? autoShare(b, 'marginTop') + autoShare(above, 'marginBottom') : 0) });
+      // A shorter item of a centred row's line is placed by centring: its line's tallest item is the one spaced.
+      const centredShort = centredRow(p) && shorterOnLine(p, box(b));
+      if (above && !free && !centredShort && !(anyWords && wordsBetween(above, b)) && !adBetween(above, b)) pairs.push({ p, a: above, b, axis: 'y', gap: yTop(b) - yBottom(above) - (column ? autoShare(b, 'marginTop') + autoShare(above, 'marginBottom') : 0) });
       // Parts flowing in one line of text (inline-level, in a block that is no flex or grid) are spaced by the font's word
       // space, not by a step: measured on one store, two tasting-note chips 5px apart in a sentence.
       const inLine = !/flex|grid/.test(pcs.display) && /^inline/.test(csOf(b).display) && before && /^inline/.test(csOf(before).display);
@@ -1428,7 +1507,7 @@
           && Math.abs((rtl ? box(b).left : box(b).right) - endEdge) <= 1;
         if (pushed) before = null;
       }
-      if (before && !spread && !inLine && !(anyWords && wordsBetween(before, b))) {
+      if (before && !spread && !inLine && !(anyWords && wordsBetween(before, b)) && !adBetween(before, b)) {
         const ea = ext.get(before);
         const [ba, bb] = [box(before), box(b)];
         const hug = rtl ? Math.abs(ea.left - ba.left) <= 1 && Math.abs(eb.right - bb.right) <= 1 : Math.abs(ea.right - ba.right) <= 1 && Math.abs(eb.left - bb.left) <= 1;
@@ -1703,6 +1782,9 @@
       if (!p.container && !(p.sides.includes('Top') && p.sides.includes('Bottom'))) continue;
       const r = box(el);
       if (r.height < 24 || r.height > 90 || r.width < 30) continue;
+      // Partly scrolled out of its panel: what shows is not the whole box (judged when scrolled into view).
+      const rv = shownIn(el, { ...r });
+      if (!rv || rv.top > r.top + 0.5 || rv.bottom < r.bottom - 0.5) continue;
       const cs = csOf(el);
       if (clips(el) && el.scrollHeight > el.clientHeight + 1) continue;
       if (/flex/.test(cs.display) && /column/.test(cs.flexDirection) && /^(flex-start|start|flow-start)$/.test(cs.alignItems) && r.height > 60) continue;
@@ -1729,7 +1811,12 @@
       }
       if (rows.length > 1 && bot - top > 34) continue;
       const above = top - r.top - parseFloat(cs.borderTopWidth);
-      const below = r.bottom - parseFloat(cs.borderBottomWidth) - bot;
+      // The room a store keeps under its page's last row for its floating buttons (the plugin marks that row with
+      // data-cl-pad-base, its own padding before the room) is the floating law's, not this box's. Measured on one store:
+      // a bottom bar's copyright 17px under its top and 53px over its bottom — 36px of it the room for the cart button.
+      const room = [el, ...el.querySelectorAll('[data-cl-pad-base]')].filter((x) => x.hasAttribute('data-cl-pad-base') && box(x).bottom >= r.bottom - parseFloat(cs.borderBottomWidth) - 1)
+        .reduce((sum, x) => sum + Math.max(0, parseFloat(csOf(x).paddingBottom) - (parseFloat(x.getAttribute('data-cl-pad-base')) || 0)), 0);
+      const below = r.bottom - parseFloat(cs.borderBottomWidth) - bot - room;
       if (above < 0 || below < 0 || Math.abs(above - below) <= 2) continue;
       const key = `${sig(el)}|${round(above)}|${round(below)}`;
       const g = groups.get(key) || { el, above, below, count: 0, all: [] };
@@ -1773,7 +1860,7 @@
     // view's gallery read as starting 96px in, past its thumbnails.
     const placedIn = (k, c) => {
       for (let a = k.el; a && a !== c; a = a.parentElement) {
-        if (!outOfFlow(a)) continue;
+        if (!outOfFlow(a) || (k.kind === 'media' && coversHost(a))) continue;
         const ra = box(a);
         return inks.some((o) => c.contains(o.el) && !a.contains(o.el) && o.kind !== 'line' && overlapX(o.r, ra) > 1 && overlapY(o.r, ra) > 1);
       }
@@ -1811,7 +1898,13 @@
   let longest = null;
   for (const t of texts) {
     if (t.rects.length < 3 || parseFloat(csOf(t.el).fontSize) > 20) continue;
-    const per = t.node.nodeValue.replace(/\s+/g, ' ').trim().length / (t.rects.length - 0.5);
+    // Characters a full line holds: the text's characters shared by its lines' widths, at the widest line. Measured on one
+    // store: a right-to-left text 58 characters a line, read 64 when the last line was taken as half full.
+    const lines = new Map();
+    for (const g of t.rects) { const key = Math.round(g.top); lines.set(key, (lines.get(key) || 0) + g.width); }
+    if (lines.size < 3) continue;
+    const widths = [...lines.values()];
+    const per = t.node.nodeValue.replace(/\s+/g, ' ').trim().length * Math.max(...widths) / widths.reduce((a, b) => a + b, 0);
     if (per > LINE && (!longest || per > longest.per)) longest = { t, per };
   }
   if (longest) {
@@ -2144,7 +2237,9 @@
     document.querySelectorAll('[data-cl-joins-draw]').forEach((n) => n.parentNode.removeChild(n));
     const layer = document.createElement('div');
     layer.setAttribute('data-cl-joins-draw', '');
-    layer.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
+    // Clipped to the page: an outline of a tile a scrolling strip hides past the window's edge would widen the page (in a
+    // right-to-left store a phone window read 521px wide for 390).
+    layer.style.cssText = `position:absolute;left:0;top:0;width:${W}px;height:${document.documentElement.scrollHeight}px;overflow:hidden;z-index:2147483647;pointer-events:none`;
     const sx = window.scrollX;
     const sy = window.scrollY;
     const mark = (r, css, label) => {
@@ -2191,7 +2286,9 @@
     judged: scoped ? 'the open overlay only' : 'the whole page',
     // The window, and the width the page was laid out in (a classic scrollbar takes ~15px; a frame can be clamped by
     // its parent): a "390" run measured 375px wide is not a phone measurement.
-    viewport: { width: window.innerWidth, height: window.innerHeight, content_width: W },
+    viewport: { width: VIEW.width, height: VIEW.height, content_width: W },
+    // A control under the mouse is measured in its hover look (run by hand: move the mouse off the page first).
+    hovered: (() => { const h = Array.from(document.querySelectorAll(':hover')).filter((e) => e !== document.documentElement && e !== document.body).pop(); const c = h && h.closest('a, button, [role="button"], label, summary'); return c ? describe(c) : null; })(),
     touch: window.matchMedia('(pointer: coarse)').matches,
     phone_browser: /Mobi/.test(navigator.userAgent) || !!(navigator.userAgentData && navigator.userAgentData.mobile),
     spacing: { steps_from: given ? (SP.source || "the store's Spacing designs") : "the plugin's shipped Spacing designs — no store record given (window.CL_SPACING)",

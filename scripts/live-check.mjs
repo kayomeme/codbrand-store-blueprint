@@ -8,14 +8,16 @@
  * What it does, the way a shopper meets the store:
  *   - reads through the api the store's Spacing designs (its steps), the blueprint's `spacing` (T, the reading line),
  *     and the pages: every published page, home, a category, the all-products page, a product of each kind (one that
- *     sells, one with options, one sold out, one sold through partners' links), cart, checkout, track order,
- *     account, search, a missing page (404) — and the thank-you page when you pass one (it needs an order);
+ *     sells, one with options, one sold out, one sold through partners' links), track order, account, search, a
+ *     missing page (404), then cart and checkout with a product in the cart — and the thank-you page when you pass one
+ *     (it needs an order);
  *   - opens each in Chrome at 390 (a phone: its user agent and touch — the store prints other HTML for phones, and
  *     rules for touch screens apply only there), 768, 1024 and 1440, at those exact widths;
  *   - runs joins.js with every collapsible closed and then open, again with each overlay a shopper opens — the cart
  *     drawer and the checkout pop-up (from a product), a quick view and a card's options panel (from a listing), the
- *     search panel and, on a phone, the menu (from home) — and forces :hover and :focus on one control of each kind (a
- *     control keeps its size in every state, L4). A consent banner is declined first, as a shopper would. An overlay
+ *     search panel and, on a phone, the menu (from home), a listing's filter (one dropdown, or the drawer on a phone)
+ *     — and forces :hover and :focus on one control of each kind (a control keeps its size in every state, L4). A
+ *     consent banner is declined first, as a shopper would. An overlay
  *     that does not open is named NOT MEASURED in the summary;
  *   - saves each result as JSON and, for each, its annotated strips (the page window by window, every ink, gap and
  *     ruler drawn, findings in red). OPEN EVERY STRIP.
@@ -147,6 +149,11 @@ if (aff.status === 200 && String((rowsOf(aff.body)?.[0] ?? aff.body)?.is_active 
 }
 addTarget(`${SITE}/live-check-missing-page-${Date.now()}`, '404');
 for (const u of ONLY || []) if (!targets.some((t) => pathKey(t.url) === pathKey(u))) targets.push({ url: u, type: /\/product\/[^/]+$/.test(u) ? 'product' : 'page' });
+// The cart and the checkout as a shopper meets them: with a product in the cart (an empty cart shows no lines, no coupon,
+// no summary to judge). They are measured last, after a product is added.
+const LAST = ['cart', 'checkout'];
+targets.sort((a, b) => Number(LAST.includes(a.type)) - Number(LAST.includes(b.type)));
+const aProduct = products.find((p) => !soldOut(p) && !hasOptions(p))?.url;
 
 // ── Chrome ────────────────────────────────────────────────────────────────────────────────────
 const CANDIDATES = [process.env.CHROME,
@@ -308,11 +315,14 @@ const OVERLAYS = [
   { name: 'options panel', on: LISTING, click: ['.cl_product .add-to-cart-bt-button.cl-quickview-bt', '.add-to-cart-bt-button.cl-quickview-bt'] },
   { name: 'search panel', on: ['home'], click: ['.cl-search-floating-button', '.cl-header-container [class*="search"] button', '.cl-header-container a[class*="search"]', '[class*="search-toggle"]', 'button[aria-label*="earch" i]', 'button[aria-label*="echerch" i]'] },
   { name: 'menu', on: ['home'], phone: true, click: ['.cl_more_flexnav button', '[class*="burger"]', '[class*="menu-toggle"]', 'button[aria-label*="enu" i]', '[class*="mobile-menu-bt"]'] },
+  { name: 'filter dropdown', on: ['category', 'all products'], wide: true, optional: true, minHeight: 40, click: ['.is_dropdowns_container .cl_toggle_header'] },
+  { name: 'filter', on: ['category', 'all products'], phone: true, optional: true, click: ['.open-filtre-modal', 'button[class*="filter"][class*="open"]'] },
 ];
 // What a click opened: the outermost box placed over the page (fixed or absolute, at least 150 × 60, on screen) that
 // was not shown before the click and holds text or a field — marked [data-cl-open] so joins.js judges it alone. A menu
 // that drops down under the header, or a search panel that holds only its field, is found this way.
-const PANEL_TEST = `const isPanel = (el) => { const cs = getComputedStyle(el); if (!/^(fixed|absolute)$/.test(cs.position) || cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) < 0.05) return false; const r = el.getBoundingClientRect(); return r.width >= 150 && r.height >= 60 && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0; };`;
+// A filter's dropdown can be short (two choices, 55px): its overlay entry lowers the height (minHeight).
+const PANEL_TEST = `const isPanel = (el) => { const cs = getComputedStyle(el); if (!/^(fixed|absolute)$/.test(cs.position) || cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) < 0.05) return false; const r = el.getBoundingClientRect(); return r.width >= 150 && r.height >= (window.__clMinH || 60) && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0; };`;
 const BEFORE = `(() => { ${PANEL_TEST} document.querySelectorAll('[data-cl-open]').forEach((e) => e.removeAttribute('data-cl-open')); window.__clBefore = new Set(Array.from(document.querySelectorAll('body *')).filter(isPanel)); return 1; })()`;
 const MARK = (name) => `(() => { ${PANEL_TEST} const before = window.__clBefore || new Set(); const fresh = Array.from(document.querySelectorAll('body *')).filter((el) => isPanel(el) && !before.has(el));
   const top = fresh.filter((el) => !fresh.some((o) => o !== el && o.contains(el)) && (/[\\p{L}\\p{N}]/u.test(el.innerText || '') || el.querySelector('input:not([type="hidden"]), select, textarea')));
@@ -330,13 +340,22 @@ const index = { tool: 'live-check.mjs', site: SITE, plugin_version: pluginVersio
   steps_from: CL_SPACING.source, designs, T: CL_SPACING.T ?? 1.05, pages: [], not_measured: notMeasured };
 let failed = 0;
 say(`live-check: ${targets.length} page(s) × ${WIDTHS.length} width(s) — ${SITE} (plugin ${pluginVersion ?? '?'}), into ${OUT}`);
+let carted = false;
 for (const t of targets) {
   const entry = { url: t.url, type: t.type, runs: [], overlays: {}, errors: [] };
+  if (LAST.includes(t.type) && !carted && aProduct) {
+    await open(aProduct, 1440);
+    carted = !!await evaluate(clickFirst(ADD, null));
+    await sleep(4500);
+    if (!carted) entry.errors.push('no product could be added to the cart first: measured with an empty cart');
+  }
   for (const width of WIDTHS) {
     const o = await open(t.url, width);
     if (o.challenge) { entry.errors.push(`${width}: the host's bot check answered — measure this page by hand`); failed++; break; }
     const hasToggles = await evaluate("document.querySelectorAll('details, [is_open]').length");
-    const set = (open) => evaluate(`document.querySelectorAll('details').forEach((d) => { d.open = ${open}; }); document.querySelectorAll('[is_open]').forEach((d) => d.setAttribute('is_open', '${open ? 'yes' : 'no'}')); new Promise((r) => setTimeout(() => r(1), 400))`);
+    // Open: every collapsible that opens in the page's flow. A dropdown (a filter's choices dropping over the cards) is
+    // an overlay a shopper opens one at a time — measured alone below; opening them all at once laid each over the next.
+    const set = (open) => evaluate(`document.querySelectorAll('details').forEach((d) => { d.open = ${open}; }); document.querySelectorAll('[is_open]').forEach((d) => d.setAttribute('is_open', '${open ? 'yes' : 'no'}')); document.querySelectorAll('.is_dropdowns_container [is_open]').forEach((d) => d.setAttribute('is_open', 'no')); new Promise((r) => setTimeout(() => r(1), 400))`);
     for (const label of hasToggles ? ['closed', 'open'] : [null]) {
       if (label) await set(label === 'open');
       const m = await measure(t, width, label, null);
@@ -346,17 +365,19 @@ for (const t of targets) {
     const opened = (name) => { entry.overlays[name] = (Array.isArray(entry.overlays[name]) ? entry.overlays[name] : []).concat(width); };
     const missed = (name, why) => { if (!Array.isArray(entry.overlays[name])) entry.overlays[name] = why; };
     for (const ov of OVERLAYS) {
-      if (!ov.on.includes(t.type) || (ov.phone && width >= PHONE_BELOW)) continue;
+      if (!ov.on.includes(t.type) || (ov.phone && width >= PHONE_BELOW) || (ov.wide && width < PHONE_BELOW)) continue;
       await open(t.url, width);
+      await evaluate(`window.__clMinH = ${Number(ov.minHeight) || 60}; 1`);
       await evaluate(BEFORE);
       const hit = await evaluate(clickFirst(ov.click, null));
       await sleep(3500);
       if (hit && await evaluate(MARK(ov.name))) { const m = await measure(t, width, null, ov.name); opened(ov.name); if (!m.error) entry.runs.push(m); }
-      else missed(ov.name, hit ? 'clicked, nothing opened' : 'no such control on this page');
+      else if (hit || !ov.optional) missed(ov.name, hit ? 'clicked, nothing opened' : 'no such control on this page');
     }
     if (t.type === 'product') {
       await open(t.url, width);
       const hit = await evaluate(clickFirst(ADD, null));
+      if (hit) carted = true;
       await sleep(4500);
       const kind = hit ? await evaluate(PANEL_KIND) : null;
       if (kind === 'checkout popup') {

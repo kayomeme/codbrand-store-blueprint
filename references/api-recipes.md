@@ -304,11 +304,14 @@ at its own root. Send the key on the ONE page that should be the front page and 
 else; never send `"no"` as a tidy-up.
 
 **Every control a thumb can hit is 44 × 44px on phones** — header icons, a card's quick-add, swatches and
-size buttons, close buttons, footer links. Reach it through padding (or a minimum size) in the control's
-card design or style key, never by enlarging the icon; the icon designs that ship for arrows and close
-buttons are already 44px. Apple asks 44 × 44 pt, Material 48 × 48 dp. Measured on one store: about twenty
-controls under 44px at phone width, each with a key that could have padded it. `joins.js` lists every
-smaller one on a phone (`small-target`).
+size buttons, close buttons, footer links. Links, page numbers, options and slider dots already carry an invisible
+44px tap area that takes no room (where two stand closer, a tap goes to the nearer one): give them no padding or
+minimum height for it — on a shared button design that adds the room to every button. Reach 44px through padding
+(or a minimum size) in a control's card design or style key only where `joins.js` still lists it on a phone
+(`small-target`), never by enlarging the icon; the icon designs that ship for arrows and close buttons are already
+44px. Apple asks 44 × 44 pt, Material 48 × 48 dp. Measured on one store: about twenty controls under 44px at phone
+width, each with a key that could have padded it; on three others, a minimum height put on the shared button design
+for the tap size, which the tap area had already given.
 
 **Custom code is the last door, and it never stands in for a feature.** What a setting or a card design
 can say belongs there, not in CSS. CSS written on a design reaches that design only — not a design nested
