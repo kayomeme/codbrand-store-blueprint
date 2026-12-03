@@ -17,8 +17,10 @@
  *     drawer and the checkout pop-up (from a product), a quick view and a card's options panel (from a listing), the
  *     search panel and, on a phone, the menu (from home), a listing's filter (one dropdown, or the drawer on a phone)
  *     — and forces :hover and :focus on one control of each kind (a control keeps its size in every state, L4). A
- *     consent banner is declined first, as a shopper would. An overlay
- *     that does not open is named NOT MEASURED in the summary;
+ *     consent banner is declined first, as a shopper would. Adding to cart takes the first value of each required
+ *     choice and reads the cart's count after; a product sold through partners' links opens the drawer from one that
+ *     sells; a store whose cart is a page (its cart mode) has no drawer to open. An overlay that does not open is named
+ *     NOT MEASURED in the summary, and so is a page the server answered with its error page (tried twice);
  *   - saves each result as JSON and, for each, its annotated strips (the page window by window, every ink, gap and
  *     ruler drawn, findings in red). OPEN EVERY STRIP.
  * Then: node scripts/handover.mjs <site-url> <api-key> --joins <that folder>.
@@ -136,24 +138,34 @@ addTarget(`${SITE}/product`, 'all products');
 const products = (await walk('products')).rows || [];
 const soldOut = (p) => p.stock_mode && p.stock_mode !== 'off' && Number(p.stock_qty) <= 0 && p.allow_backorders !== 'yes';
 const hasOptions = (p) => (Array.isArray(p.variations) ? p.variations.length : Number(p.variations) || 0) > 0;
-addTarget(products.find((p) => !soldOut(p) && !hasOptions(p))?.url, 'product');
-addTarget(products.find((p) => hasOptions(p) && !soldOut(p))?.url, 'product with options');
-addTarget(products.find(soldOut)?.url, 'product sold out');
+// A product sold through partners' links has no add-to-cart: it is measured as itself, never the one that sells.
+// Measured on one store: its first product linked out, so the cart drawer was never opened and the cart was empty.
+const linksOut = new Set();
 const aff = await call('affiliate/settings');
 if (aff.status === 200 && String((rowsOf(aff.body)?.[0] ?? aff.body)?.is_active ?? '') === 'yes') {
   for (const p of products.slice(0, 40)) {
     const r = await call(`product/affiliate?product_id=${encodeURIComponent(p.id)}`);
     const row = rowsOf(r.body)?.[0] ?? r.body;
-    if (String(row?.is_active ?? '') === 'yes' && (row?.links || []).some((l) => l?.usable === true)) { addTarget(p.url, 'product sold through links'); break; }
+    if (String(row?.is_active ?? '') === 'yes' && (row?.links || []).some((l) => l?.usable === true)) linksOut.add(String(p.id));
   }
 }
+const sells = (p) => !soldOut(p) && !linksOut.has(String(p.id));
+addTarget(products.find((p) => sells(p) && !hasOptions(p))?.url, 'product');
+addTarget(products.find((p) => sells(p) && hasOptions(p))?.url, 'product with options');
+addTarget(products.find(soldOut)?.url, 'product sold out');
+addTarget(products.find((p) => linksOut.has(String(p.id)))?.url, 'product sold through links');
 addTarget(`${SITE}/live-check-missing-page-${Date.now()}`, '404');
 for (const u of ONLY || []) if (!targets.some((t) => pathKey(t.url) === pathKey(u))) targets.push({ url: u, type: /\/product\/[^/]+$/.test(u) ? 'product' : 'page' });
 // The cart and the checkout as a shopper meets them: with a product in the cart (an empty cart shows no lines, no coupon,
 // no summary to judge). They are measured last, after a product is added.
 const LAST = ['cart', 'checkout'];
 targets.sort((a, b) => Number(LAST.includes(a.type)) - Number(LAST.includes(b.type)));
-const aProduct = products.find((p) => !soldOut(p) && !hasOptions(p))?.url;
+// The products that can fill the cart, those with nothing to choose first.
+const toCart = [...products.filter((p) => sells(p) && !hasOptions(p)), ...products.filter((p) => sells(p) && hasOptions(p))].map((p) => p.url).filter(Boolean).slice(0, 3);
+// How the store's cart opens: a drawer (from the left or the right), its own page, the checkout straight away, or on the
+// product page (express). Only a drawer is looked for. Measured on one store: a cart page, read as "no panel opened" 36 times.
+const CART_MODE = String(store?.cart_mode ?? '');
+const DRAWER = !CART_MODE || /^modal_(left|right)$/.test(CART_MODE);
 
 // ── Chrome ────────────────────────────────────────────────────────────────────────────────────
 const CANDIDATES = [process.env.CHROME,
@@ -197,6 +209,9 @@ await send('DOM.enable');
 await send('CSS.enable');
 const JOINS = readFileSync(join(here, 'joins.js'), 'utf8');
 
+const ERROR_PAGE = `(() => { const nav = performance.getEntriesByType('navigation')[0]; const s = nav && nav.responseStatus;
+  const m = (document.title + ' ' + (document.body ? document.body.innerText.slice(0, 400) : '')).match(/error establishing a database connection|there has been a critical error on this website|briefly unavailable for scheduled maintenance/i);
+  return s >= 500 ? 'HTTP ' + s + (m ? ', "' + m[0] + '"' : '') : m ? '"' + m[0] + '"' : null; })()`;
 async function open(url, width) {
   const phone = width < PHONE_BELOW;
   // A fresh device each time: switching a tab from 1440 to a phone kept the earlier zoom (a "390" page drawn 601 wide).
@@ -207,10 +222,13 @@ async function open(url, width) {
   // Touch emulation alone leaves (pointer: coarse) on once set: say what each width is, a finger or a mouse.
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: phone ? 'coarse' : 'fine' }, { name: 'any-pointer', value: phone ? 'coarse' : 'fine' },
     { name: 'hover', value: phone ? 'none' : 'hover' }, { name: 'any-hover', value: phone ? 'none' : 'hover' }] });
-  events.length = 0;
-  await send('Page.navigate', { url });
-  for (let i = 0; i < 150 && !events.includes('Page.loadEventFired'); i++) await sleep(200);
-  await sleep(2500);
+  const go = async () => { events.length = 0; await send('Page.navigate', { url }); for (let i = 0; i < 150 && !events.includes('Page.loadEventFired'); i++) await sleep(200); await sleep(2500); };
+  await go();
+  // The server's error page is not the page (a database that did not answer, a fatal error, maintenance): tried once more
+  // after a pause, then named. Measured on one store: "Error establishing a database connection" measured as its About page.
+  let error = await evaluate(ERROR_PAGE);
+  if (error) { await sleep(8000); await go(); error = await evaluate(ERROR_PAGE); }
+  if (error) return { phone, challenge: false, error };
   // Wait until the page has finished laying itself out: fonts in, a menu that measures itself done (the plugin marks it
   // ready), the header's parts still for 300ms. Measured on one store: the header's ruler read 205px on 4 loads of 10 —
   // its links were still being moved into "More".
@@ -307,6 +325,25 @@ const clickFirst = (selectors, textRe) => `(() => { const vis = (el) => { const 
 // delivery" button that only scrolls to the order form (measured on three stores) — and never the copy in a sticky bar.
 const ADD = ['#cl-addtocart-button:not([class*="sticky"] *)', 'button.cl-addtocart-button:not([class*="sticky"] *)', '.cl-addtocart-button:not([class*="sticky"] *)',
   '#cl_addtocart_button button:not(.cl-qty-minus):not(.cl-qty-add)', 'form.cart button[type="submit"]', 'button[name="add-to-cart"]'];
+// A required choice first (a size, a colour): the first value a shopper can take, unless one is chosen — the add-to-cart
+// refuses without it. Measured on one store: "Choose a pouch size", nothing added, the checkout measured empty.
+const CHOOSE = `(() => { const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; }; let n = 0;
+  for (const g of document.querySelectorAll('.cl-vr-parent')) { if (!vis(g) || g.closest('[class*="sticky"]')) continue;
+    const sel = g.querySelector('select'); if (sel) { const i = Array.from(sel.options).findIndex((o) => o.value && !o.disabled); if (i > -1 && sel.selectedIndex !== i) { sel.selectedIndex = i; sel.dispatchEvent(new Event('change', { bubbles: true })); n++; } continue; }
+    const chosen = g.querySelector('.selected-value'); if (chosen && chosen.textContent.trim()) continue;
+    const v = Array.from(g.querySelectorAll('[v_index]')).find((x) => vis(x) && !/sold|disabled/i.test(x.className)); if (v) { v.click(); n++; } }
+  return n; })()`;
+// What the cart holds, by the header's count (null: the store shows no count).
+const COUNT = "(() => { const n = Array.from(document.querySelectorAll('.cl_count_products')).map((e) => parseInt(e.textContent, 10)).filter((x) => x >= 0); return n.length ? Math.max(...n) : null; })()";
+// Choose, add, and say whether the cart holds something now (the click alone proves nothing).
+async function addToCart() {
+  await evaluate(CHOOSE);
+  await sleep(400);
+  const hit = await evaluate(clickFirst(ADD, null));
+  await sleep(4500);
+  const n = hit ? await evaluate(COUNT) : null;
+  return { hit: !!hit, added: !!hit && (n === null || n > 0) };
+}
 // What a listing card opens: its quick view, and — for a product with options — its options panel (the card's add
 // button). Home opens the search panel and, on a phone, the menu.
 const LISTING = ['home', 'category', 'all products'];
@@ -343,15 +380,18 @@ say(`live-check: ${targets.length} page(s) × ${WIDTHS.length} width(s) — ${SI
 let carted = false;
 for (const t of targets) {
   const entry = { url: t.url, type: t.type, runs: [], overlays: {}, errors: [] };
-  if (LAST.includes(t.type) && !carted && aProduct) {
-    await open(aProduct, 1440);
-    carted = !!await evaluate(clickFirst(ADD, null));
-    await sleep(4500);
+  if (LAST.includes(t.type) && !carted && toCart.length) {
+    for (const u of toCart) {
+      if ((await open(u, 1440)).error) continue;
+      carted = (await addToCart()).added;
+      if (carted) break;
+    }
     if (!carted) entry.errors.push('no product could be added to the cart first: measured with an empty cart');
   }
   for (const width of WIDTHS) {
     const o = await open(t.url, width);
     if (o.challenge) { entry.errors.push(`${width}: the host's bot check answered — measure this page by hand`); failed++; break; }
+    if (o.error) { entry.errors.push(`${width}: the server answered its error page (${o.error}) — not measured: measure this page again`); failed++; continue; }
     const hasToggles = await evaluate("document.querySelectorAll('details, [is_open]').length");
     // Open: every collapsible that opens in the page's flow. A dropdown (a filter's choices dropping over the cards) is
     // an overlay a shopper opens one at a time — measured alone below; opening them all at once laid each over the next.
@@ -366,7 +406,7 @@ for (const t of targets) {
     const missed = (name, why) => { if (!Array.isArray(entry.overlays[name])) entry.overlays[name] = why; };
     for (const ov of OVERLAYS) {
       if (!ov.on.includes(t.type) || (ov.phone && width >= PHONE_BELOW) || (ov.wide && width < PHONE_BELOW)) continue;
-      await open(t.url, width);
+      if ((await open(t.url, width)).error) { missed(ov.name, 'not measured: the server answered its error page'); continue; }
       await evaluate(`window.__clMinH = ${Number(ov.minHeight) || 60}; 1`);
       await evaluate(BEFORE);
       const hit = await evaluate(clickFirst(ov.click, null));
@@ -374,26 +414,33 @@ for (const t of targets) {
       if (hit && await evaluate(MARK(ov.name))) { const m = await measure(t, width, null, ov.name); opened(ov.name); if (!m.error) entry.runs.push(m); }
       else if (hit || !ov.optional) missed(ov.name, hit ? 'clicked, nothing opened' : 'no such control on this page');
     }
-    if (t.type === 'product') {
-      await open(t.url, width);
-      const hit = await evaluate(clickFirst(ADD, null));
-      if (hit) carted = true;
-      await sleep(4500);
-      const kind = hit ? await evaluate(PANEL_KIND) : null;
+    // Adding a product, on each product that sells (its options chosen first). A product with no add-to-cart (sold through
+    // partners' links) opens the drawer from one that sells.
+    if (/^product( with options)?$/.test(t.type)) {
+      let from = t;
+      if ((await open(t.url, width)).error) { missed('cart drawer', 'not measured: the server answered its error page'); continue; }
+      let add = await addToCart();
+      const formHere = !add.hit && await evaluate(ORDER_FORM_ON_PAGE);
+      const other = toCart.find((u) => pathKey(u) !== pathKey(t.url));
+      if (!add.hit && !formHere && other && !(await open(other, width)).error) { from = { url: other.replace(/\/+$/, ''), type: 'product' }; add = await addToCart(); }
+      if (add.added) carted = true;
+      const kind = add.hit ? await evaluate(PANEL_KIND) : null;
       if (kind === 'checkout popup') {
         // Adding to cart opened the order form itself: the store has no drawer step.
-        const c = await measure(t, width, null, 'checkout popup'); opened('checkout popup'); if (!c.error) entry.runs.push(c);
+        const c = await measure(from, width, null, 'checkout popup'); opened('checkout popup'); if (!c.error) entry.runs.push(c);
         missed('cart drawer', 'none: adding to cart opens the checkout pop-up');
       } else if (kind === 'cart drawer') {
-        const m = await measure(t, width, null, 'cart drawer'); opened('cart drawer'); if (!m.error) entry.runs.push(m);
+        const m = await measure(from, width, null, 'cart drawer'); opened('cart drawer'); if (!m.error) entry.runs.push(m);
         const go = await evaluate(clickFirst(['.cl-cart-checkout-bt', 'a[href*="checkout"]'], CHECKOUT));
         await sleep(4500);
-        if (go && await evaluate(PANEL_KIND) === 'checkout popup') { const c = await measure(t, width, null, 'checkout popup'); opened('checkout popup'); if (!c.error) entry.runs.push(c); }
+        if (go && await evaluate(PANEL_KIND) === 'checkout popup') { const c = await measure(from, width, null, 'checkout popup'); opened('checkout popup'); if (!c.error) entry.runs.push(c); }
         else missed('checkout popup', 'not a pop-up on this store (or not opened)');
-      } else if (!hit && await evaluate(ORDER_FORM_ON_PAGE)) {
+      } else if (formHere) {
         // The order form is on the product page itself (express checkout): measured with the page, no panel to open.
         missed('cart drawer', 'none: the order form is on the product page');
-      } else missed('cart drawer', hit ? 'clicked add to cart, no panel opened (it may open a page)' : 'no add-to-cart button found');
+      } else if (add.added && !DRAWER) {
+        missed('cart drawer', `none: this store's cart is not a drawer (cart mode ${CART_MODE}) — the cart and checkout are measured with the product in them`);
+      } else missed('cart drawer', add.added ? 'added to cart, no panel opened (it may open a page)' : add.hit ? 'clicked add to cart, the cart stayed empty (a choice it could not make?)' : 'no add-to-cart button found');
     }
   }
   index.pages.push(entry);

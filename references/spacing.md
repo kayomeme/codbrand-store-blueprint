@@ -113,8 +113,10 @@ screens apply only there), with collapsibles open and closed, each overlay open 
 each result and its annotated strips. The overlays it opens: the cart drawer and the checkout pop-up (adding a
 product), a quick view and a card's options panel (a listing), a listing's filter (one dropdown at a time, or the
 drawer on a phone), the search panel and, on a phone, the menu (home); one it could not open is named NOT MEASURED,
-and `handover.mjs` fails it. Cart and checkout are measured last, with a product in the cart. It reads the store's
-Spacing designs and the blueprint's `spacing` itself.
+and `handover.mjs` fails it. Adding to cart takes the first value of each required choice; a store whose cart is a
+page has no drawer to open. Cart and checkout are measured last, with a product in the cart. A page the server answers
+with its error page is tried once more, then named NOT MEASURED. It reads the store's Spacing designs and the
+blueprint's `spacing` itself.
 Open **every strip** it writes: the boxes, gaps and rulers are drawn on the page, findings in red.
 
 **`scripts/joins.js` by hand**, when the runner cannot open the store (a host's bot check): paste it into the page
@@ -125,7 +127,9 @@ line_length }` set first. At an exact width, measure inside a same-origin `<ifra
 `documentElement.clientWidth` before trusting the run. The result says when the run was not a phone browser or not a
 touch screen: a phone measured that way is not proof. Move the mouse off the page first — a control under it is
 measured in its hover look (the result names it, `hovered`) — and with an overlay open, say so
-(`window.CL_JOINS_OPEN = "<its name>"`): it is then judged alone, not against the page under its veil.
+(`window.CL_JOINS_OPEN = "<its name>"`): it is then judged alone, not against the page under its veil. Run it once
+the page is still: a result taken while the header's menu is still placing its links says so (`unsettled`), and the
+gate refuses it.
 
 A finding carries its law, its rule, the two inks, what was measured and what was expected, the step, and the design
 it belongs to (`cl-design`). **A finding stays only with an id**: `{ "check", "where", "ledger": "<id>" }` for a known

@@ -120,8 +120,10 @@
   try {
     for (const a of document.getAnimations()) {
       const t = a.effect && a.effect.target;
-      // a transition moves it only when it changes where it is (a colour fading on a button does not)
-      if (t && a.playState === 'running' && (typeof a.transitionProperty !== 'string' || /transform|translate|left|right|top|margin|inset/.test(a.transitionProperty))) runningOn.add(t);
+      // a transition moves it only when it changes where it is (a colour fading on a button does not); an animation of its
+      // ::before or ::after (a ring pulsing around a dot) moves only that. Measured on one store: an order timeline's next
+      // step, its dot's ring pulsing, read from its label — 44px further in than its column.
+      if (t && !a.effect.pseudoElement && a.playState === 'running' && (typeof a.transitionProperty !== 'string' || /transform|translate|left|right|top|margin|inset/.test(a.transitionProperty))) runningOn.add(t);
     }
   } catch (e) { /* an old browser */ }
   const movingMemo = new Map();
@@ -962,6 +964,14 @@
     return null;
   };
   const header = firstOf(['[cl-compo="header"][cl-block="main_header"]', 'header', '[role="banner"]']);
+  // A menu that places its own links (the plugin's: its links hidden until it has measured where they fit, then marked
+  // ready) is still laying itself out: its header has no edge yet, and the result does not count (`unsettled`). Measured
+  // on one store, run by hand before its menu was ready: the header read as starting at its centred logo (640px at 1440)
+  // or at its Menu button (310px at 1024), every other part "off" by that much.
+  const layingOut = (el) => Array.from(el.querySelectorAll('.cl_flexnav:not(.cl-nav-ready)')).some(isShown);
+  const unsettled = [];
+  if (layingOut(document.body)) unsettled.push('its menu was still placing its links (hidden until it is ready)');
+  const headerReady = header && !layingOut(header);
   // Content inside a painted box narrower than the window (a hero panel, a bar as wide as the page) starts where that
   // box starts: the box's own padding insets its text, as a band's must. Measured on one store: a home title 113px
   // in, inside a dark panel standing on the 48px edge with 64px of padding.
@@ -1008,7 +1018,7 @@
     return start ? { start, end } : null;
   };
   const parts = [
-    ['the header', header],
+    ['the header', headerReady ? header : null],
     ['the breadcrumb trail', firstOf(['[cl-compo="breadcrumb"]', 'nav[aria-label*="readcrumb" i]', '.woocommerce-breadcrumb', '.breadcrumbs', '.breadcrumb'], header)],
     ['the page title', firstOf(['h1'], header)],
     ['the footer', firstOf(['[cl-compo="footer"]', 'footer', '[role="contentinfo"]'], header)],
@@ -1684,12 +1694,29 @@
   // at least the tight step from its painted sides. (c) A control is wider inside than tall (M3's "squish").
   // A block that centres its own content (a flex row packed in the middle, centred text), or whose content sits in the
   // middle of it with equal space each side (a capped width with auto margins), keeps no start edge.
+  // Centred further down counts too (a paragraph centred three wrappers in, the block's own alignment the start): all its
+  // text set centred, every row of what it draws in the middle of its box, one row short of both sides — at any width,
+  // as a centred text's long lines fill 90% of it. Measured on one store: a checkout's custom block, its paragraph
+  // centred inside a group, read 12px further in than its column. (A row with a label at its start and a price at its
+  // end, its side paddings equal, is not centred: its text is not.)
   const centresOwn = (c) => {
     const cs = csOf(c);
     if (cs.textAlign === 'center' || (/flex|grid/.test(cs.display) && !/column/.test(cs.flexDirection) && /center|space-around|space-evenly/.test(cs.justifyContent))) return true;
     const e = ext.get(c);
     const b = box(c);
-    return !!e && e.right - e.left < (b.right - b.left) * 0.9 && Math.abs((e.left - b.left) - (b.right - e.right)) <= 2;
+    const mid = (r) => Math.abs((r.left - b.left) - (b.right - r.right)) <= 2;
+    if (!e || !mid(e)) return false;
+    if (e.right - e.left < (b.right - b.left) * 0.9) return true;
+    const rows = [];
+    let words = 0;
+    for (const k of inks) {
+      if (!c.contains(k.el) || k.kind === 'line' || k.kind === 'ad' || (k.el === c && k.kind === 'box')) continue;
+      if (k.kind === 'text') { if (csOf(k.el).textAlign !== 'center') return false; words++; }
+      const row = rows.find((x) => overlapY(x, k.r) > 0);
+      if (row) { row.left = Math.min(row.left, k.r.left); row.right = Math.max(row.right, k.r.right); row.top = Math.min(row.top, k.r.top); row.bottom = Math.max(row.bottom, k.r.bottom); }
+      else rows.push({ left: k.r.left, right: k.r.right, top: k.r.top, bottom: k.r.bottom });
+    }
+    return words > 0 && rows.every(mid) && rows.some((r) => r.left - b.left > 4 && b.right - r.right > 4);
   };
   for (const el of qa('body *')) {
     if (!ext.has(el) || hidden(el)) continue;
@@ -1844,7 +1871,7 @@
     // L2's finding (the box no one sees), not a second one here.
     const inFaint = (c) => { let h = c; for (let i = 0; i < 5 && h; i++) { if (paintOf(h).faint) return true; const only = Array.from(h.children).filter((x) => ext.has(x) && !hidden(x)); if (only.length !== 1) return false; h = only[0]; } return false; };
     const kids = Array.from(p.children).filter((c) => ext.has(c) && !outOfFlow(c) && !hidden(c) && c.tagName !== 'LI' && !centred(c) && !centresOwn(c) && !endAligned(c, c) && !paintOf(c).faint
-      && !/^inline/.test(csOf(c).display) && !inFaint(c));
+      && !/^inline/.test(csOf(c).display) && !inFaint(c) && !layingOut(c));
     if (kids.length < 2) continue;
     // A seen box starts at its painted edge; a band across the page (a footer, a coloured section) at its content,
     // which stands on the page's edge ruler.
@@ -2290,6 +2317,8 @@
     // A control under the mouse is measured in its hover look (run by hand: move the mouse off the page first).
     hovered: (() => { const h = Array.from(document.querySelectorAll(':hover')).filter((e) => e !== document.documentElement && e !== document.body).pop(); const c = h && h.closest('a, button, [role="button"], label, summary'); return c ? describe(c) : null; })(),
     touch: window.matchMedia('(pointer: coarse)').matches,
+    // Measured before the page finished laying itself out (see the header's edge): run it again; the gate refuses it.
+    unsettled: unsettled.length ? unsettled : null,
     phone_browser: /Mobi/.test(navigator.userAgent) || !!(navigator.userAgentData && navigator.userAgentData.mobile),
     spacing: { steps_from: given ? (SP.source || "the store's Spacing designs") : "the plugin's shipped Spacing designs — no store record given (window.CL_SPACING)",
       screen: phoneSteps ? 'phone' : 'computer', steps: STEPS, page_edge: EDGE, T },
@@ -2300,6 +2329,7 @@
   };
   console.log(JSON.stringify(result, null, 2));
   console.info(`joins.js: ${findings.length} finding(s) at ${window.innerWidth}×${window.innerHeight}, ${openCollapsibles} of ${collapsibles} collapsible(s) open.`
+    + (unsettled.length ? ` MEASURED TOO EARLY: ${unsettled.join('; ')} — wait until the page is still and run it again (this result does not count).` : '')
     + (collapsibles ? ' Run it again with every collapsible in the other state.' : '')
     + (given ? '' : " Spacing measured against the plugin's SHIPPED steps: set window.CL_SPACING to the store's own (its Spacing designs) and run it again.")
     + (phone && !/Mobi/.test(navigator.userAgent) && !(navigator.userAgentData && navigator.userAgentData.mobile) ? ' This is not a phone browser: the store may serve phones other HTML — measure a phone width with a phone user agent.' : '')

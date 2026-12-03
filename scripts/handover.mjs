@@ -2571,7 +2571,9 @@ function checkJoins(dir, site, store, quickview, ctx = {}) {
       for (const p of asArray(j.pages) ?? []) {
         for (const [name, v] of Object.entries(p.overlays ?? {})) {
           if (typeof v !== 'string') continue;
-          (/nothing opened|no panel opened|no add-to-cart/.test(v) ? unopened : notes).push(`the ${name} on ${p.type || 'a page'} (${p.url}): ${v}`);
+          // A store whose cart is not a drawer (its own page, or the checkout straight away) has no drawer to open.
+          const noDrawer = name === 'cart drawer' && store?.cart_mode && !/^modal_(left|right)$/.test(String(store.cart_mode));
+          (/nothing opened|no panel opened|no add-to-cart|stayed empty|error page/.test(v) && !noDrawer ? unopened : notes).push(`the ${name} on ${p.type || 'a page'} (${p.url}): ${v}`);
         }
       }
       continue;
@@ -2590,6 +2592,7 @@ function checkJoins(dir, site, store, quickview, ctx = {}) {
     else if (w < 768 && j.phone_browser === false) refused.push(`${f}: a phone width (${w}px) in a computer's browser — the store prints other HTML for phones: a phone user agent`);
     else if (w <= 1024 && Math.abs(laidOut - w) > 1) refused.push(`${f}: laid out ${laidOut}px wide in a ${w}px window — ${w > laidOut && w < 768 ? 'the phone zoomed the page out: something on it is (or was, while it moved) wider than the screen; find it (an overflow finding, a slide, a scrolling message) and measure again' : 'a scrollbar or a clamped frame'} — not a ${w}px measurement`);
     else if (j.opened && !(asArray(j.overlays_open) ?? []).length) refused.push(`${f}: labelled "${j.opened}" open, but joins.js saw no panel open`);
+    else if ((asArray(j.unsettled) ?? []).length) refused.push(`${f}: measured too early — ${asArray(j.unsettled).join('; ')}: wait until the page is still and measure again`);
     else results.push({ f, j, w: laidOut, page: norm(j.source), type: String(j.page_type ?? '').trim().toLowerCase(), opened: String(j.opened ?? '').trim().toLowerCase() });
   }
   // What the store shows: every published page, and the page types a shopper meets.
