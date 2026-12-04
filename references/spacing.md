@@ -132,7 +132,9 @@ the page is still: a result taken while the header's menu is still placing its l
 gate refuses it.
 
 A finding carries its law, its rule, the two inks, what was measured and what was expected, the step, and the design
-it belongs to (`cl-design`). **A finding stays only with an id**: `{ "check", "where", "ledger": "<id>" }` for a known
+it belongs to (`cl-design`). A space seen wider than the space between the two boxes says where the rest is: room inside
+one of them (its padding, a header row's height around its title, a cell stretched to its row) — the space a shopper
+sees is the one judged. **A finding stays only with an id**: `{ "check", "where", "ledger": "<id>" }` for a known
 limit of this plugin version (`handover.mjs` names the ones that match), or `{ "check", "where", "decision": "<id>" }`
 for a decision the merchant took, recorded in the blueprint's `spacing.decisions`. A written reason is refused. A
 finding you are sure is wrong is a fault of the check: say so in your report, with the finding, and do not accept it.

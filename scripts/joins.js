@@ -843,14 +843,32 @@
   // (2) THE BOX THAT FORWARDS A TAP: up from the control, while an ancestor holds no other control (its labels aside),
   // the largest one that shows a pointer (a card that selects it) or draws a box while the control draws none of its
   // own (the box IS the field a shopper sees). A field sharing its box with a button is not one: only the field takes
-  // a tap there.
+  // a tap there. A row showing a pointer that also holds another control (a product's title link beside the tick that
+  // adds it) forwards the rest of it: the part of the row on this control's side of each other one. Measured on one
+  // store: a "bought together" tick, 20 × 20, in its 358 × 90 row whose tap toggles it, the title a link at its end.
   const forwardBox = (el) => {
     const own = new Set([el, ...Array.from(el.labels || [])]);
     const drawsNone = !controlShows(el, getComputedStyle(el));
+    const me = box(el);
     let best = null;
     for (let a = el.parentElement, i = 0; a && a !== document.body && i < 6; a = a.parentElement, i++) {
-      if (Array.from(a.querySelectorAll(TAPPABLE)).some((o) => !own.has(o) && !o.contains(el) && !unseen(o))) break;
+      const others = Array.from(a.querySelectorAll(TAPPABLE)).filter((o) => !own.has(o) && !o.contains(el) && !unseen(o));
       const cs = getComputedStyle(a);
+      if (others.length) {
+        if (cs.cursor !== 'pointer') break;
+        const ra = box(a);
+        let r = { left: ra.left, top: ra.top, right: ra.right, bottom: ra.bottom };
+        for (const o of others) {
+          const b = box(o);
+          if (b.left >= me.right) r.right = Math.min(r.right, b.left);
+          else if (b.right <= me.left) r.left = Math.max(r.left, b.right);
+          else if (b.top >= me.bottom) r.bottom = Math.min(r.bottom, b.top);
+          else if (b.bottom <= me.top) r.top = Math.max(r.top, b.bottom);
+          else { r = null; break; }
+        }
+        if (r && (!best || (r.right - r.left) * (r.bottom - r.top) > best.width * best.height)) best = { width: r.right - r.left, height: r.bottom - r.top };
+        break;
+      }
       if (cs.cursor === 'pointer' || (drawsNone && drawsBox(a))) best = box(a);
     }
     return best;
@@ -1544,6 +1562,44 @@
       { rule: 'touching', measured: round(Math.max(0, pr.gap)), expected: `at least ${TIGHT}px`, design: designOf(pr.b), at: [fa.el, fb.el] });
   }
 
+  // ── L1 never touch — a photo or a title on the text under it ──────────────────────────────────
+  // Inside a card too: the box rules above judge boxes, and let the parts of one painted box meet (an image area on its
+  // body); a photo, a heading and the text under it are no such parts. Under the tight step between their inks is a
+  // touch. Lines of one text (the same size, weight, colour and face: an address set line by line) are one text, and a
+  // control's own parts are its design. Measured on one store: a card's photo ending on its title and the title on its
+  // line of text, 0px, at every width — every run passed it.
+  const touched = new Set();
+  const touchKinds = new Map();
+  const roleOf = (el) => { const cs = csOf(el); return `${el.closest('h1, h2, h3, h4, h5, h6') ? 'h' : ''}|${cs.fontSize}|${cs.fontWeight}|${cs.color}|${cs.fontFamily}`; };
+  const facingInk = (el, side) => {
+    let best = null;
+    for (const k of inks) {
+      if (k.kind === 'line' || k.kind === 'ad' || !(k.el === el || el.contains(k.el))) continue;
+      if (!best || (side === 'bottom' ? k.r.bottom > best.r.bottom : k.r.top < best.r.top)) best = k;
+    }
+    return best;
+  };
+  for (const pr of pairs) {
+    if (pr.axis !== 'y' || pr.gap >= TIGHT - 0.5 || pr.gap < -0.5) continue;
+    if (insideControl(pr.p) || isControl(pr.a) || isControl(pr.b) || paintOf(pr.a).container || paintOf(pr.b).container) continue;
+    const [ka, kb] = [facingInk(pr.a, 'bottom'), facingInk(pr.b, 'top')];
+    if (!ka || !kb || ![ka, kb].every((k) => k.kind === 'text' || k.kind === 'media') || (ka.kind !== 'text' && kb.kind !== 'text')) continue;
+    if (ka.kind === 'text' && kb.kind === 'text' && roleOf(ka.el) === roleOf(kb.el)) continue;
+    if ([ka, kb].some((k) => moving(k.el) || insideControl(k.el))) continue;
+    touched.add(pr);
+    // One finding per kind of pair (every review card's title on its text is one fault).
+    const key = `${sig(pr.a)}→${sig(pr.b)}|${round(Math.max(0, pr.gap))}`;
+    const g = touchKinds.get(key) || { pr, ka, kb, n: 0, all: [] };
+    g.n++;
+    g.all.push(pr.a, pr.b);
+    touchKinds.set(key, g);
+  }
+  for (const { pr, ka, kb, n, all } of touchKinds.values()) {
+    const what = (k, el) => (k.kind === 'media' ? 'a photo' : `"${wordsOf(el)}"`);
+    spacingFlag('L1', `${describe(pr.a)} → ${describe(pr.b)}`, `${what(ka, pr.a)} touches ${what(kb, pr.b)} under it: ${round(Math.max(0, pr.gap))}px between them${n > 1 ? ` (${n} pairs like it)` : ''} — set the space between them to a step (${STEPS.filter((v) => v > 0).join(' / ')}px)`,
+      { rule: 'touching', measured: round(Math.max(0, pr.gap)), expected: `at least ${TIGHT}px`, design: designOf(pr.b), at: all });
+  }
+
   // ── L6 scale only ─────────────────────────────────────────────────────────────────────────────
   // Every gap between two neighbours is one of the store's steps at this width (±1px) — or 4px (the tight role) inside
   // one part, and 2 / 6px inside a control. 0 is a join, judged by L1. Gaps past twice the largest step are a layout's
@@ -1563,7 +1619,7 @@
   };
   for (const pr of pairs) {
     const g = gapOf(pr);
-    if (g <= 0.5 || g > maxStep * 2) continue;
+    if (g <= 0.5 || g > maxStep * 2 || touched.has(pr)) continue;
     const small = (el) => (isControl(el) || controlBox(el, box(el))) && box(el).height <= 24;
     const word = (el) => el.children.length === 0 && box(el).height <= 32;
     const extra = insideControl(pr.p) || (small(pr.a) && small(pr.b)) || (pr.axis === 'x' && word(pr.a) && word(pr.b)) ? INNER : [TIGHT];
@@ -1572,10 +1628,25 @@
     o.push(pr);
     offStep.set(pr.p, o);
   }
+  // Where a space seen between two parts comes from when some of it is room inside one of them (its padding, a header
+  // row's height around its title, a cell stretched to its row — nothing drawn there): named, so the fix is found. The
+  // space read stays the one a shopper sees. Measured on one store: a cart's gift message → "Your gummy bag" 37px — 24
+  // between the two blocks, 13 inside the products block over its title.
+  const splitOf = (pr) => {
+    if (pr.axis !== 'y') return '';
+    const [ra, rb] = [box(pr.a), box(pr.b)];
+    const under = ra.bottom - yBottom(pr.a);
+    const over = yTop(pr.b) - rb.top;
+    if (under <= 0.5 && over <= 0.5) return '';
+    const parts = [`${round(rb.top - ra.bottom)}px between the two boxes`];
+    if (under > 0.5) parts.push(`${round(under)}px inside ${describe(pr.a)} under what it draws`);
+    if (over > 0.5) parts.push(`${round(over)}px inside ${describe(pr.b)} over what it draws`);
+    return `; seen as ${parts.join(' + ')}`;
+  };
   for (const [p, list] of offStep) {
     const vals = [...new Set(list.map((x) => round(gapOf(x))))];
     const first = list[0];
-    spacingFlag('L6', describe(p), `${vals.join(', ')}px between its parts (${describe(first.a)} → ${describe(first.b)}${list.length > 1 ? ` and ${list.length - 1} more` : ''}) — not a step of the store at this width (${STEPS.join(' / ')}px); nearest: ${vals.map((v) => stepName(nearest(v))).join(', ')}`,
+    spacingFlag('L6', describe(p), `${vals.join(', ')}px between its parts (${describe(first.a)} → ${describe(first.b)}${list.length > 1 ? ` and ${list.length - 1} more` : ''}${splitOf(first)}) — not a step of the store at this width (${STEPS.join(' / ')}px); nearest: ${vals.map((v) => stepName(nearest(v))).join(', ')}`,
       { rule: 'off the scale', measured: vals, expected: vals.map((v) => nearest(v)), design: designOf(first.b), at: list.flatMap((x) => [x.a, x.b]) });
   }
 

@@ -357,6 +357,13 @@ PATCH /cl-api/v1/pages/{id}/plugin      {"width_mode": "none"}
 ```
 
 `""` inherits · `none` = no wrapper, true edge-to-edge · or one of the four store width classes.
+
+**WordPress's own pages take the store's width for "other pages"** (plugin 1.2.2075 and later): its
+search results (`?s=`), its 404 page, archives, and any page or post whose own width was never set.
+That one store setting (`other_pages_width_mode`, on the stores door — read `/docs/stores` for it)
+ships full width with padding, so on a store whose surfaces are boxed those pages stand wider than
+the header above them. Set it with the surfaces' widths. Measured on one store at 1440: the header's
+content at 135px from the edge, the search and 404 pages' titles at 48.
 The same door exists on `products/{id}/plugin`, where it wraps the landing content under the product
 block.
 
@@ -504,8 +511,11 @@ The docs cannot tell you the following:
 
 ## The store ships with English demo copy that makes PROMISES
 
-A fresh install seeds promo blocks on the cart, checkout and product pages. They are placeholders,
-they are in English, and they commit the merchant to terms they never agreed to. Measured on a real
+A store seeds English copy on its cart and checkout: the checkout form's labels and the delivery
+rates on every store, and — on a store created before plugin 1.2.2074 — two promo blocks as well
+("Money-back guarantee" on the cart and checkout, "Shipping information" on the checkout; a store
+created since gets no custom block at all, so there is none to rewrite). They are placeholders, they
+are in English, and they commit the merchant to terms they never agreed to. Measured on a real
 build for a Moroccan merchant who offers a 7-day exchange and prices in dirhams, the storefront was
 telling her customers:
 
@@ -513,7 +523,8 @@ telling her customers:
 
 Nobody wrote that. It shipped with the store, and the build never noticed because it never looked.
 
-**In phase 5, read and rewrite them.** Four doors own this, and none is optional:
+**In phase 5, read and rewrite them.** Four doors own this — the two `custom_blocks` doors only where
+the store has blocks (`GET /custom_blocks`) — and none is optional:
 
 | door | what it holds |
 |---|---|
@@ -541,9 +552,10 @@ anywhere to find it by, and is entirely independent of the block's own `title` �
 `custom_blocks/{id}` with a French `title` changes nothing here. Verified on a real build: the block
 body read correctly in French while its collapse header still read "Money-back guarantee" /
 "Shipping information" until `PATCH /custom_blocks/placements/{id} { "header_title": "…" }` was sent
-for every placement (`GET /custom_blocks/{id}` → `placements[].id` lists them). List every placement
-on both seeded blocks and rewrite `header_title` on each — a store can have the same block placed on
-both `cart` and `checkout`, and each placement carries its own copy of this field.
+for every placement (`GET /custom_blocks/{id}` → `placements[].id` lists them). On a store that has
+the seeded blocks, list every placement on both and rewrite `header_title` on each — a store can have
+the same block placed on both `cart` and `checkout`, and each placement carries its own copy of this
+field.
 
 ### Custom blocks are content: made by `codbrand-content-builder`, rendered with the page
 

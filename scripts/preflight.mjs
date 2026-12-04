@@ -98,7 +98,8 @@ function findCompanionSkill(name = 'codbrand-content-builder') {
  *
  * The last three are here because a store shipped to a Moroccan merchant promising "Free delivery on
  * orders over $50" and a "30-day money-back" guarantee — seeded English demo copy on the cart and
- * checkout that the build never saw, because nothing checked whether it could reach it.
+ * checkout that the build never saw, because nothing checked whether it could reach it. (A store
+ * created on plugin 1.2.2074 or later seeds no promo block; its checkout labels and rates still need it.)
  */
 const NEEDED = {
   'store_blueprint':                 ['store_blueprint',                'record the plan so a later run can tell your work from theirs'],
