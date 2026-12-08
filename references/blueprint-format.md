@@ -129,6 +129,7 @@ The archetype list is deliberately dynamic (see `archetypes.md`). A blueprint th
 | `palette` | 26 semantic slots, filled by role |
 | `fonts` | `{ "heading": …, "body": … }` |
 | `icon_style` | the icon family |
+| `photo_style` | what every photo of the store shares — light, background, angle, props, colour, people — below |
 | `spacing` | the density, the Spacing designs the build changed (from what, to what), the rulers, `T`, the reading line, and every spacing decision the merchant took — below, and `spacing.md` |
 | `page_list` | which pages this store needs, and why each |
 | `page_structure` | per page: purpose, sections, what each section needs |
@@ -213,6 +214,26 @@ when the merchant chose it, recorded here with that rule's id:
 
 Like a spacing decision, it is the merchant's, never yours: say what the rule gives the shopper and what keeping the
 departure costs, and record the answer with the date. Omit the key when nothing departs.
+
+### `photo_style` — one photo shoot for the whole store
+
+Agreed with the merchant at the direction step; every photo the build adds, generates or picks follows it
+(`order-of-work.md` → "Images"). `handover.mjs` fails a blueprint without it.
+
+```jsonc
+"photo_style": {
+  "status": "chosen",
+  "why": "soft daylight and one plain background make ten flavours read as one range",
+  "value": {
+    "light": "soft daylight from the left, no hard shadows",
+    "background": "plain, the colour the product cards sit on",
+    "angle": "front, slightly from above",
+    "props": "a few gummies beside the pouch, nothing else",
+    "colour": "true to the product, warm",
+    "people": "hands only, in the in-use photo"
+  }
+}
+```
 
 ### `language` carries a script, and it is not decoration
 

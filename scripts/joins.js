@@ -259,16 +259,33 @@
 
   // ── the boxes: visible, reasonably wide, not fixed to the screen ──────────────────────────────
   const minWidth = Math.min(200, W * 0.5);
+  // Each box as it shows: cut by every ancestor that clips its overflow (a slider's track, a scroller). A slide scrolled
+  // out of view is no box. Measured on one store at 768: a reviews slider's next slide, hidden past its 48–368px track,
+  // read as touching the "bought together" row it lay under at x 400.
+  const shownBox = (el) => {
+    const b = box(el);
+    let r = { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const c = box(a);
+      r = { left: Math.max(r.left, c.left), top: Math.max(r.top, c.top), right: Math.min(r.right, c.right), bottom: Math.min(r.bottom, c.bottom) };
+      if (r.right - r.left < 1 || r.bottom - r.top < 1) return null;
+    }
+    // A side the clip cut draws none of the box's own border there.
+    return { ...r, width: r.right - r.left, height: r.bottom - r.top, cutTop: r.top > b.top + 0.5, cutBottom: r.bottom < b.bottom - 0.5 };
+  };
   const boxes = qa('body *').filter((el) => {
     if (SKIP.has(el.tagName.toUpperCase()) || !isShown(el) || offWindow(el) || isAd(el)) return false;
     const cs = getComputedStyle(el);
     if (cs.position === 'fixed' || cs.display.startsWith('inline')) return false;
-    const r = box(el);
-    return r.width >= minWidth && r.height >= 16;
+    const r = shownBox(el);
+    return !!r && r.width >= minWidth && r.height >= 16;
   }).map((el) => {
     const cs = getComputedStyle(el);
     const shadow = shadowEdge(cs);
-    return { el, r: box(el), top: edge(cs, 'Top') || shadow, bottom: edge(cs, 'Bottom') || shadow,
+    const r = shownBox(el);
+    return { el, r, top: r.cutTop ? null : edge(cs, 'Top') || shadow, bottom: r.cutBottom ? null : edge(cs, 'Bottom') || shadow,
       sides: !!(edge(cs, 'Left') && edge(cs, 'Right')) || !!shadow, bg: paints(cs) ? parseColour(cs.backgroundColor) : null };
   });
   // A background the eye can see: an image, or a colour unlike what is behind the element.
@@ -1269,10 +1286,13 @@
   // Then out through the wrappers that hold only this line: while a wrapper draws nothing above or below (no padding,
   // border, paint or shadow there), its parent's content box is the line when it is barely taller than it. Never out of
   // an inline box laid out on its own (inline-block, inline-flex): its parent's extra height around it is the line's
-  // strut, space nothing draws (above).
+  // strut, space nothing draws (above). Nor out of a wrapper that keeps a margin above or below: inside a flex or grid
+  // row its parent's extra height is that margin, a space set on purpose. Measured on one store: an order line's title
+  // with an 8px margin under it, in a 32px flex row, read as touching the price under the row.
   const flatY = (b) => {
     const cs = csOf(b);
     return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) < 0.5
+      && Math.abs(parseFloat(cs.marginTop)) + Math.abs(parseFloat(cs.marginBottom)) < 0.5
       && !paints(cs) && cs.boxShadow === 'none' && !/^(absolute|fixed)$/.test(cs.position);
   };
   const lineBoxOf = (el, r) => {

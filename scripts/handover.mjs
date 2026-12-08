@@ -165,6 +165,12 @@
  *      box after it on computers, and the price's space above never None (see checkProductAnatomy(); the anatomy is
  *      references/selling-pages.md). A departure stays only with its id in the blueprint's `anatomy.departures`.
  *
+ *  31. WORDPRESS'S OWN PAGES AT ANOTHER WIDTH. Its search results, 404 page and archives take the store's width for
+ *      "other pages"; when every surface shares one width and these do not, they stand off the header's edge.
+ *
+ *  32. NO PHOTO STYLE. The blueprint records what every photo of the store shares (`decisions.photo_style`). Product
+ *      photos without alt text, and the store's own lists of product photos too small or of another shape, are named.
+ *
  * EVERY LIST IS WALKED, page by page. The api returns at most 100 rows a page and silently clamps a
  * larger `per_page`, so reading a list once used to check the first 100 rows and call it the table.
  *
@@ -657,6 +663,8 @@ async function checkImages(call, R, productsRead) {
   const sizes = [];
   const undetermined = [];
   const missing = [];
+  // A product photo says what it shows (WCAG 1.1.1): a screen reader announces its alt, search engines read it.
+  const noAlt = [...ids].map((id) => byId.get(id)).filter((m) => m && String(m.alt ?? '').trim() === '').map((m) => m.filename || String(m.id));
 
   for (const id of ids) {
     const m = byId.get(id);
@@ -730,6 +738,7 @@ async function checkImages(call, R, productsRead) {
     problems,
     undetermined,
     counted: { products: products.length, images: ids.size, measured: sizes.length, library: media.rows.length },
+    noAlt,
   };
 }
 
@@ -2532,6 +2541,8 @@ const KNOWN_LIMITS = [
   { id: 'popup-close-40px', check: 'small-target', where: /cl-modal-close-x/, what: "every pop-up's, drawer's and quick view's close is drawn 40 × 40 with no tap area", fixed_in: '1.2.2038' },
   { id: 'footer-contact-tap-area', check: 'small-target', design: /^footer/, where: /contact|social/i, what: "the footer's contact and social links have no tap area and no key to give them one", fixed_in: '1.2.2037' },
   { id: 'affiliate-box-spaces', check: 'L6', design: /^affiliate/, where: /affiliate/i, what: "the affiliate box's two spaces are px numbers, one value for every width, outside the Spacing designs", fixed_in: null },
+  { id: 'thankyou-label-value', check: 'L1', design: /^thankyou/, where: /div\.label.*div\.value/, what: "the thank-you page's customer details keep no space between a label and its value", fixed_in: '1.2.2089' },
+  { id: 'other-pages-width', check: 'L5', where: /^h1\.page-title/, what: "WordPress's own pages (search, 404, archives) take the theme's full padded width, and no setting changes it", fixed_in: '1.2.2075' },
 ];
 const BANDS = [['phone', (w) => w < 768], ['medium', (w) => w >= 768 && w < 1024], ['expanded', (w) => w >= 1024 && w < 1200], ['large', (w) => w >= 1200]];
 const bandOf = (w) => BANDS.find(([, t]) => t(w))?.[0] ?? 'large';
@@ -3437,6 +3448,28 @@ async function main(base) {
       line(false, `${imgs.undetermined.length} image(s) UNDETERMINED — dimensions unreadable, so not verified: `
         + imgs.undetermined.slice(0, 5).join(', '));
     }
+    if (imgs.noAlt && imgs.noAlt.length) {
+      notes.push(`${imgs.noAlt.length} product photo(s) carry no alt text: ${imgs.noAlt.slice(0, 6).join(', ')}${imgs.noAlt.length > 6 ? ', …' : ''}\n` +
+        '    A screen reader announces nothing for them and search engines read nothing (WCAG 1.1.1). Send `alt` with every upload,\n' +
+        '    in the store\'s language, saying what the photo shows (order-of-work.md → "Images"); a photo already uploaded keeps\n' +
+        '    its alt — the merchant changes it in wp-admin\'s media library.');
+    } else if (imgs.noAlt) line(true, 'every product photo carries alt text');
+  }
+
+  /* ── the store's own photo lists: product photos too small for the product page, or of another shape ─── */
+  if (olderThan(me.body.plugin_version, '1.2.2132')) {
+    notes.push('the store\'s photo lists (too small for the product page, another shape) were NOT read: this plugin is older than 1.2.2132.');
+  } else {
+    const mediaPath = pathFor('media', 'media', R);
+    for (const [q, what, fix] of [
+      ['sharpness=soft', 'too small for the product page (soft there)', 'upload it again wider — 2048 px for a product photo — and put the new image on its products'],
+      ['shape=other', "of another shape than the store's product photo shape", "upload it at the store's shape (`product_photo_shape` on `stores`)"],
+    ]) {
+      const n = await countRows(call, `${mediaPath}?${q}`);
+      if (n.error) notes.push(`the store's list of product photos ${what} was NOT read (${n.error}).`);
+      else if (n.count > 0) notes.push(`${n.count} product photo(s) ${what} — the store lists them (\`GET /media?${q}\`; wp-admin's Media library filter). For each: ${fix}.`);
+      else line(true, `no product photo ${what}`);
+    }
   }
 
   /* The home page as a logged-out visitor gets it — read once, here: the custom blocks below need what its
@@ -3689,6 +3722,16 @@ async function main(base) {
       passed.push('the feature checklist matches the store');
     }
   }
+  /* ── the photo style: what every photo of the store shares ───────────────────────────────────── */
+  if (!recorded.error && !recorded.none) {
+    const style = recorded.decisions?.photo_style?.value;
+    const said = typeof style === 'string' ? style.trim() !== '' : !!style && typeof style === 'object' && Object.values(style).some((v) => String(v ?? '').trim() !== '');
+    if (!said) {
+      problems.push(`the ${recorded.which} records no photo style (\`decisions.photo_style\`), so nothing says what every photo of the\n` +
+        '      store shares — its light, background, angle, props, colour, and whether people appear. Decide it with the merchant\n' +
+        '      at the direction step and record it (blueprint-format.md → "photo_style", order-of-work.md → "Images").');
+    } else line(true, `the ${recorded.which} records a photo style`);
+  }
   /* ── the buy box's order: what a shopper reads first, and what rides with the order ──────────── */
   {
     const anatomy = checkProductAnatomy(designs, recorded.decisions);
@@ -3828,6 +3871,21 @@ async function main(base) {
   } else {
     notes.push('search visibility UNKNOWN: this plugin does not report `discourage_search_engines`. Do not tell the\n' +
       '    merchant the site is visible to search engines.');
+  }
+
+  /* ── WordPress's own pages: the store's width for "other pages" ────────────────────────────────────
+   * Its search results, 404 page and archives take `other_pages_width_mode` (plugin 1.2.2075 and later), which ships
+   * full width with padding. When every surface the store sets shares one width and these pages do not, they stand
+   * wider or narrower than the header above them. Measured on one store at 1440: the header's content at 135px from the
+   * edge, the search and 404 titles at 48. */
+  if (store?.other_pages_width_mode !== undefined) {
+    const surfaces = ['cart', 'category', 'checkout', 'product', 'search', 'thankyou'].map((x) => String(store?.[`${x}_width_mode`] ?? '')).filter(Boolean);
+    const common = surfaces.length >= 3 && surfaces.every((m) => m === surfaces[0]) ? surfaces[0] : null;
+    if (common && String(store.other_pages_width_mode) !== common) {
+      problems.push(`WORDPRESS'S OWN PAGES are \`${store.other_pages_width_mode}\` while every surface is \`${common}\`: its search results, its 404 page\n` +
+        `      and its archives stand ${/boxed/.test(common) ? 'wider' : 'narrower'} than the header above them. Set \`other_pages_width_mode\` to \`${common}\` on the\n` +
+        '      stores door — api-recipes.md → "A page\'s width is YOURS to set".');
+    } else if (common) line(true, `WordPress's own pages share the surfaces' width (\`${common}\`)`);
   }
 
   /* ── the live check: live-check.mjs's (or joins.js's) saved results ──────────────────────────────────────────────── */
