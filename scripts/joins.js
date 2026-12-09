@@ -1187,6 +1187,26 @@
   const csOf = (el) => { if (!csMemo.has(el)) csMemo.set(el, getComputedStyle(el)); return csMemo.get(el); };
   const lumC = (c) => { const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
   const ratioOf = (a, b) => { const [hi, lo] = [lumC(a), lumC(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  // A colour's CIE L*a*b* (D65), for the colour difference ΔE*ab (CIE 1976): the distance the eye reads between two
+  // colours, hue included, where the contrast ratio reads lightness only.
+  const labC = (c) => {
+    const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+    const [R, G, B] = [f(c.r), f(c.g), f(c.b)];
+    const g = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+    const [x, y, z] = [g((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047), g(0.2126 * R + 0.7152 * G + 0.0722 * B), g((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883)];
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  };
+  const deltaE = (a, b) => { const [p, q] = [labC(a), labC(b)]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+  const lightOf = (Y) => (Y > 216 / 24389 ? 116 * Math.cbrt(Y) - 16 : 24389 / 27 * Y);
+  // How far in L*a*b* a background at exactly T : 1 sits from what is behind it, on the side `c` is (lighter or darker):
+  // a colour that far away in hue is as seen as one that far in lightness. For greys the two tests are one.
+  const seenFrom = (c, back) => {
+    const yb = lumC(back);
+    const up = lumC(c) >= yb;
+    let yt = up ? (yb + 0.05) * T - 0.05 : (yb + 0.05) / T - 0.05;
+    if (yt > 1 || yt < 0) yt = up ? (yb + 0.05) / T - 0.05 : (yb + 0.05) * T - 0.05;
+    return Math.abs(lightOf(yt) - lightOf(yb));
+  };
   const mix = (t, u) => ({ r: t.r * t.a + u.r * (1 - t.a), g: t.g * t.a + u.g * (1 - t.a), b: t.b * t.a + u.b * (1 - t.a), a: 1 });
   // What shows behind an element: its ancestors' backgrounds, see-through ones over the first solid one (white).
   const backOf = (el) => {
@@ -1202,6 +1222,8 @@
   // L2's test, a box is a box only if it is seen: a border or outline, a shadow, or a background at least T : 1 against
   // what is behind it. A background under T with neither is FAINT: no one sees a box there. Measured on one store: a
   // "Where to buy" box rgb(21,21,23) on a page of rgb(11,11,12), 1.08 : 1, its content inset 18 and 30px.
+  // A background as far from what is behind it in HUE as one at T is in lightness is seen too. Measured on one store:
+  // lavender chips (#f2e6ff) on a peach band (#fbeddc), 1.04 : 1 but ΔE 21.6 — read as no box, their padding as space.
   const paintMemo = new Map();
   const paintOf = (el) => {
     if (paintMemo.has(el)) return paintMemo.get(el);
@@ -1213,8 +1235,9 @@
     let faint = 0;
     if (!bg && c && c.a > 0.05) {
       const back = backOf(el);
-      const k = ratioOf(mix(c, back), back);
-      if (k >= T) bg = true; else if (k > 1.004) faint = k;
+      const shown = mix(c, back);
+      const k = ratioOf(shown, back);
+      if (k >= T || deltaE(shown, back) >= seenFrom(shown, back)) bg = true; else if (k > 1.004) faint = k;
     }
     const v = { sides, shadow, bg, faint, container: bg || shadow || sides.length === 4 };
     paintMemo.set(el, v);
@@ -1329,6 +1352,26 @@
   // Measured on one store: a search result's title clamped to one line, its hidden second line read as drawn — the
   // price under it looked 26px from the category above. A line counts when at least half of it shows.
   for (const t of texts) for (const g of t.rects) { const v = visibleIn(t.el, g, true); if (v && v.bottom - v.top >= (g.bottom - g.top) * 0.5 && !offWindow(t.el)) { const lb = lineBoxOf(t.el, g); const left = Math.max(lb.left, v.left); const right = Math.min(lb.right, v.right); inks.push({ el: t.el, kind: 'text', r: { ...lb, left, right, width: right - left }, glyph: g }); } }
+  // A marker drawn inside its item (a question's ▶ in a <summary>, a bullet set `inside`) is ink the DOM does not hold:
+  // the item's first line starts at the marker — its content edge — not at its words. Only a start-aligned line, and
+  // only the room a marker takes (up to 2em). Measured on one store: an FAQ box read as two inner edges, 24 and 43px,
+  // each question's ▶ drawn at 24.
+  for (const el of qa('body *')) {
+    const cs = csOf(el);
+    if (cs.display !== 'list-item' || cs.listStylePosition !== 'inside' || (cs.listStyleType === 'none' && cs.listStyleImage === 'none')) continue;
+    const mark = getComputedStyle(el, '::marker').content;
+    if (mark === 'none' || mark === '""' || /center|justify-all/.test(cs.textAlign) || (rtl ? /^(left|end|-webkit-left)$/ : /^(right|end|-webkit-right)$/).test(cs.textAlign)) continue;
+    const own = inks.filter((k) => k.kind === 'text' && el.contains(k.el));
+    if (!own.length) continue;
+    const top = Math.min(...own.map((k) => k.r.top));
+    const lead = own.filter((k) => k.r.top - top < 1).reduce((a, k) => (startOf(k.r) < startOf(a.r) ? k : a));
+    const b = box(el);
+    const indent = parseFloat(cs.textIndent) || 0;
+    const edge = rtl ? b.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight) - indent : b.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft) + indent;
+    const room = rtl ? edge - lead.r.right : lead.r.left - edge;
+    if (room <= 0.5 || room > 2 * parseFloat(cs.fontSize)) continue;
+    lead.r = rtl ? { ...lead.r, right: edge, width: edge - lead.r.left } : { ...lead.r, left: edge, width: lead.r.right - edge };
+  }
   // A part drawn scaled — a state, the active slider dot grown 25% — keeps the space its layout gives it: measured at its
   // laid-out size around the same centre (a translation still moves it: that is where it is drawn).
   const unscaled = (el, r) => {
@@ -1516,9 +1559,12 @@
       const eb = ext.get(b);
       let above = null;
       let before = null;
-      // The neighbour above is the row right above it — the lowest earlier sibling ending over it, wherever it sits
-      // across (a trail aligned to the end still stands between the header and the content).
-      for (let j = i - 1; j >= 0; j--) {
+      // The neighbour above is the row right above it — the lowest sibling ending over it, wherever it sits across (a
+      // trail aligned to the end still stands between the header and the content) and wherever it sits in the markup: a
+      // row drawn earlier by CSS order is met earlier. Measured on one store: an upsell card's price row, last in the
+      // markup and drawn between the title and the options, skipped — "54px" from the title to the options.
+      // (Earlier siblings first, nearest first: on a tie the one before it in the markup stays its neighbour, as before.)
+      for (const j of [...kids.keys()].slice(0, i).reverse().concat([...kids.keys()].slice(i + 1))) {
         const ea = ext.get(kids[j]);
         if (eb.top >= ea.bottom - 1 && (!above || ea.bottom > ext.get(above).bottom)) above = kids[j];
       }
