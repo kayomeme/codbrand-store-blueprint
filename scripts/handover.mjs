@@ -2306,7 +2306,7 @@ async function reconcileFeatures(call, R, ctx, recorded, productsRead) {
  * is 23:59 where the site keeps time (/docs/store_settings → "The site's time zone"). Read in the clock of the
  * machine running this check instead, a Dubai store checked on a UTC machine kept a sale "running" four hours
  * after it ended. The site's city zone from `/me` (`timezone`, summer time included), else its `utc_offset`,
- * else — a plugin that reports neither — this machine's clock, as before.
+ * else — a plugin that reports neither — this machine's clock, as before. `siteClock()` decides which.
  */
 function storeTime(text, clock = {}) {
   const s = String(text).trim().replace(' ', 'T');
@@ -2330,9 +2330,49 @@ function storeTime(text, clock = {}) {
       return t;
     } catch { /* a zone this Node does not know: the offset below */ }
   }
-  const off = String(clock.offset ?? '').match(/^([+-])(\d{2}):?(\d{2})$/);
-  if (off) return wall - (off[1] === '-' ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3])) * 60000;
+  const off = offsetMinutes(clock.offset);
+  if (off !== null) return wall - off * 60000;
   return Date.parse(s);
+}
+
+/** "+04:00" / "-0330" → minutes east of UTC; anything else → null. */
+function offsetMinutes(text) {
+  const off = String(text ?? '').match(/^([+-])(\d{2}):?(\d{2})$/);
+  return off ? (off[1] === '-' ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3])) : null;
+}
+
+/** The offset THIS machine's time zone data gives a zone at a moment, in minutes; null for a zone it does not know. */
+function machineOffset(zone, at = Date.now()) {
+  try {
+    const t = Math.floor(at / 1000) * 1000;
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric',
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(t).map((x) => [x.type, x.value]));
+    return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t) / 60000);
+  } catch { return null; }
+}
+
+/**
+ * The clock a sale's dates are read in, from `/me`. The city zone keeps summer time, but it is converted with THIS
+ * machine's time zone data, and a country can change its clock faster than a machine is updated (Morocco keeps
+ * UTC+0 for good since September 2026; an older Node still puts `Africa/Casablanca` at +01:00, so a sale ending at
+ * 23:59 read as ending an hour early). When this machine and the site disagree on the offset in force NOW, the
+ * site's `utc_offset` wins: the store runs on the site's data. `stale` says what was overruled.
+ */
+function siteClock(me = {}) {
+  const zone = String(me.timezone ?? '').trim();
+  const offset = me.utc_offset;
+  const site = offsetMinutes(offset);
+  if (zone && site !== null) {
+    const here = machineOffset(zone);
+    if (here !== null && here !== site) return { zone: '', offset, stale: { zone, here, site } };
+  }
+  return { zone, offset };
+}
+
+/** Minutes east of UTC → "+01:00". */
+function offsetText(min) {
+  const a = Math.abs(min);
+  return `${min < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
 }
 
 /** A product that counts its stock (`stock_mode` `product` or `variant`): the only kind a stock badge, the
@@ -3712,7 +3752,12 @@ async function main(base) {
     );
   } else {
     const byType = (type) => designs.filter((d) => d.type === type);
-    const clock = { zone: me.body.timezone, offset: me.body.utc_offset };
+    const clock = siteClock(me.body);
+    if (clock.stale) {
+      notes.push(`this machine's time zone data puts \`${clock.stale.zone}\` at ${offsetText(clock.stale.here)} now, the site at ` +
+        `${offsetText(clock.stale.site)}: sale dates were read at the site's ${offsetText(clock.stale.site)}, the clock the store runs on. ` +
+        'The two carry different rules for that zone (a country that changed its clock): update Node on this machine.');
+    }
     const features = await reconcileFeatures(call, R, { designsOf: byType, store, clock, upsells }, recorded, productsRead);
     problems.push(...features.problems);
     notes.push(...features.notes);
