@@ -43,8 +43,8 @@ Every image the build adds, generates or picks follows these, and `handover.mjs`
    translate it (WCAG 1.4.5, Images of Text). The logo is the only exception. Hand the page's words to
    `codbrand-content-builder` with its structure.
 3. **Alt text in the store's language**, saying what the image shows (WCAG 1.1.1) — sent with the upload (`alt` on
-   `POST media`): the api has no door to change it afterwards, only the merchant in wp-admin can. An image that is pure
-   decoration takes an empty alt. Name the file for what it shows (`grape-pop-pouch-front.jpg`), never `image-3.png`.
+   `POST media`). To add or change one later, use `PATCH media/{id}` (`/docs/media_upload`). Uploading the same file
+   again returns it as it was, with its old alt. An image that is pure decoration takes an empty alt. Name the file for what it shows (`grape-pop-pouch-front.jpg`), never `image-3.png`.
 4. **A hero's or a banner's subject stays in the middle**, the part every crop keeps: a wide photo is drawn tall on a
    phone and loses its sides. Look at it cropped at 390 and at 1440 before you keep it. Measured on one store: a wide
    photo cropped tall on phones lost its subject.

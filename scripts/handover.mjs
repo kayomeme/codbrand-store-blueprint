@@ -664,7 +664,7 @@ async function checkImages(call, R, productsRead) {
   const undetermined = [];
   const missing = [];
   // A product photo says what it shows (WCAG 1.1.1): a screen reader announces its alt, search engines read it.
-  const noAlt = [...ids].map((id) => byId.get(id)).filter((m) => m && String(m.alt ?? '').trim() === '').map((m) => m.filename || String(m.id));
+  const noAlt = [...ids].map((id) => byId.get(id)).filter((m) => m && String(m.alt ?? '').trim() === '').map((m) => ({ name: m.filename || `file ${m.id}`, id: m.id }));
 
   for (const id of ids) {
     const m = byId.get(id);
@@ -3489,10 +3489,18 @@ async function main(base) {
         + imgs.undetermined.slice(0, 5).join(', '));
     }
     if (imgs.noAlt && imgs.noAlt.length) {
-      notes.push(`${imgs.noAlt.length} product photo(s) carry no alt text: ${imgs.noAlt.slice(0, 6).join(', ')}${imgs.noAlt.length > 6 ? ', …' : ''}\n` +
-        '    A screen reader announces nothing for them and search engines read nothing (WCAG 1.1.1). Send `alt` with every upload,\n' +
-        '    in the store\'s language, saying what the photo shows (order-of-work.md → "Images"); a photo already uploaded keeps\n' +
-        '    its alt — the merchant changes it in wp-admin\'s media library.');
+      // A file's alt can be changed after its upload only where the store's api lists that door, and the key holds its scope.
+      const edit = (R?.media?.operations ?? []).find((o) => o.method === 'PATCH');
+      const canEdit = edit && !(R.media.not_granted ?? []).includes(edit.scope);
+      const n = imgs.noAlt.length;
+      notes.push(`${n} product photo(s) carry no alt text: ${imgs.noAlt.slice(0, 6).map((m) => `${m.name} (id ${m.id})`).join(', ')}${n > 6 ? ', …' : ''}\n` +
+        '    A screen reader announces nothing for them and search engines read nothing (WCAG 1.1.1). Each one\'s alt says what\n' +
+        '    the photo shows, in the store\'s language (order-of-work.md → "Images").\n' + (canEdit
+        ? '    Set it with `PATCH media/{id}` and `alt` (`/docs/media_upload`): uploading the same file again returns it unchanged.' +
+          (n > 6 ? `\n    Their ids: ${imgs.noAlt.map((m) => m.id).join(', ')}` : '')
+        : edit
+          ? `    \`PATCH media/{id}\` changes it, and this key lacks its \`${edit.scope}\` scope: ask the merchant for a key that holds it.`
+          : '    This store\'s api has no door to change it after the upload: the merchant changes it in wp-admin\'s media library.'));
     } else if (imgs.noAlt) line(true, 'every product photo carries alt text');
   }
 

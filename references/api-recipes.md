@@ -263,7 +263,8 @@ shows the first active design of its type, which is rarely the one you styled.
 Adding is safe; **editing a token another store references restyles that store too.** On a
 multi-store install, add and point rather than edit.
 
-**Media dedupes by content hash**, so re-uploading the same bytes is safe and free. Send `source_type`
+**Media dedupes by content hash**, so re-uploading the same bytes is safe and free. It also changes nothing: the
+existing file comes back without the `alt`, `title` and `caption` you sent. Change those with `PATCH media/{id}`. Send `source_type`
 with every upload: where the image came from, recorded with it. A generated image is
 `trainedAlgorithmicMedia`; a photograph — stock, or a supplier's — is a capture. The codes are in
 `/docs/media_upload`. An HTML `403` page instead of JSON is the host's upload size limit: compress the
