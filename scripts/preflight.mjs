@@ -26,9 +26,10 @@
  *               usually follow the customer, so one question would silently pick the wrong
  *               jurisdiction for any cross-border seller. Pass the same value twice when they match.
  *
- * It PROBES each door with a real request rather than reading capability off `/me` — `/me` lists
- * what each RESOURCE offers, never what THIS key was granted, so a slug match there once reported a
- * door "✓" that then returned 403.
+ * It PROBES each door with a real request rather than reading capability off `/me` alone. `/me` lists
+ * the access types THIS key can use on each resource, but it leaves out a resource the key holds nothing
+ * on, and the HTTPS gate (below) can refuse a door after `/me` passed. A slug match in `/me` once reported
+ * a door "✓" that then returned 403.
  *
  * ⚠️ It DOES carry a curated list of the doors a build needs — see `NEEDED` below, and the note
  * above it explaining why the path cannot be derived from the slug. An earlier version of this
@@ -72,11 +73,17 @@ const market = flag('market');
  * wherever this script is run from — then in the project folder of the working directory, and last in the
  * global folder (the fallback SKILL.md allows only when there is no project). An earlier version looked in
  * the last two only, and told the merchant to copy it into the global folder SKILL.md tells them not to use.
+ * "Beside" is taken from the path as invoked AND as resolved, the way handover.mjs finds the validator: node
+ * resolves a linked skills folder (a symlink, a Windows junction) to its real folder in `import.meta.url`, and
+ * the companion sits beside the link, not beside the real folder. Measured: run through a linked install from
+ * a folder with no `.claude/skills/`, the check said the companion was missing while it was installed.
  */
 function findCompanionSkill(name = 'codbrand-content-builder') {
   const home = process.env.HOME || process.env.USERPROFILE || '';
+  const beside = [process.argv[1], fileURLToPath(import.meta.url)].filter(Boolean)
+    .map((p) => join(dirname(dirname(dirname(resolve(p)))), name, 'SKILL.md'));
   const candidates = [
-    join(dirname(dirname(dirname(resolve(fileURLToPath(import.meta.url))))), name, 'SKILL.md'),
+    ...beside,
     join(process.cwd(), '.claude', 'skills', name, 'SKILL.md'),
     join(home, '.claude', 'skills', name, 'SKILL.md'),
   ];
@@ -270,17 +277,28 @@ async function main(base) {
    * GETs refused this way.
    *
    * Checked at all THREE 403 sites, not just `/me`: because the failure is intermittent, `/me` can
-   * pass and a later door probe still catch it, which would print "no scope for it" about a door the
-   * key can open.
+   * pass and a later door probe still catch it, which would print "this key has no access to it"
+   * about a door the key can open.
    */
   const isHttpsRefusal = (res) => res.status === 403 && res.body?.code === 'cl_api_https_required';
   const HTTPS_HINT = 'the site is behind a TLS proxy the plugin cannot see through — your key is fine';
-  /* A permission refusal names the box the store owner ticks: `data.missing_grants`, row → column on the
-   * key's form (/docs/scopes_and_grants). A plugin too old to name it gets the caller's own words. */
-  const tickFor = (res, fallback) => {
+  /* A permission refusal names what is missing: `data.missing_grants`, each grant in words (row → column) and the
+   * CodBrand permission(s) that open it, `permissions` (/docs/scopes_and_grants). Nothing is ticked on a key: the
+   * shop's CodBrand Admin gives the permission (the STOP advice below says where). A rule is a list of choices, any
+   * one of which opens it; a choice is one permission, or a list needing all of them. `permission_labels` is the
+   * same rule with each permission named as CodBrand → Roles shows it, which is what the admin looks for: shown in
+   * quotes. A plugin too old to send labels gets the ids; one too old to send `permissions` still names the grant;
+   * one too old for `missing_grants` gets the caller's own words. */
+  const permWords = (grant) => {
+    const labelled = grant?.permission_labels != null;
+    return [].concat((labelled ? grant.permission_labels : grant?.permissions) ?? [])
+      .map((g) => [].concat(g).map((p) => (labelled ? `"${p}"` : p)).join(' + ')).filter(Boolean).join(' or ');
+  };
+  const missingFor = (res, fallback) => {
     const grants = res.body?.data?.missing_grants;
     if (!Array.isArray(grants) || !grants.length) return fallback;
-    return `ask the store owner to tick ${grants.map((g) => `${g.row} → ${g.column} (${g.scope})`).join(', ')}`;
+    return 'missing ' + grants.map((g) => `${g.row} → ${g.column} (${g.scope})` +
+      (permWords(g) ? `: give ${permWords(g)}` : '')).join('; ');
   };
 
   console.log(`\nPreflight → ${base}\n`);
@@ -295,8 +313,18 @@ async function main(base) {
     return 1;
   }
   if (me.status === 401 || me.status === 403) {
-    console.error(`  ✗ the key was rejected (HTTP ${me.status}).`);
-    console.error('    Check it was copied whole — a key is shown once, at creation.\n');
+    // By code: re-copying a key made before roles, or one whose person may not use the api, never works.
+    const code = me.body?.code;
+    if (code === 'cl_api_key_before_roles') {
+      console.error('  ✗ this key was made before the store had roles, and it is refused for good (401 cl_api_key_before_roles).');
+      console.error('    Make a new one in wp-admin: CodBrand → My AI assistant (your own key), or CodBrand → API keys.\n');
+    } else if (code === 'cl_api_person_not_allowed') {
+      console.error('  ✗ the key is right, but its person may not use the API (403 cl_api_person_not_allowed).');
+      console.error('    The shop\'s CodBrand Admin gives that person\'s role the permission "Use the api" in CodBrand → Roles.\n');
+    } else {
+      console.error(`  ✗ the key was rejected (HTTP ${me.status}${code ? ` ${code}` : ''}).`);
+      console.error('    Check it was copied whole — a key is shown once, at creation.\n');
+    }
     return 1;
   }
   if (me.status === 404) {
@@ -319,10 +347,10 @@ async function main(base) {
   }
 
   /*
-   * PROBE each door — do not read the capability off `/me`.
+   * PROBE each door — do not read the capability off `/me` alone.
    *
-   * `/me` lists what each RESOURCE offers (`"scopes":["read","write","transfer"]`), never what THIS
-   * KEY was granted, and it publishes no scope list for the key at all. An earlier version of this
+   * `/me` lists this key's own access types per resource, but it leaves out a resource the key holds
+   * nothing on, and the HTTPS gate below can refuse a door after `/me` passed. An earlier version of this
    * script matched the slug against the `/me` payload and reported a door "✓" that then returned 403
    * on the first real call — which is how a build got all the way to phase 8 before discovering it
    * could not write a single menu link.
@@ -334,7 +362,7 @@ async function main(base) {
   const missing = [];
   const forbidden = [];
   // Tracked SEPARATELY from `forbidden`: an HTTPS refusal is not a scope problem and must not tell
-  // the merchant to go tick a permission. It still has to stop the build — see the STOP gate.
+  // the merchant to go get a permission. It still has to stop the build — see the STOP gate.
   const httpsRefused = [];
 
   for (const [slug, [fallback, why]] of Object.entries(NEEDED)) {
@@ -353,8 +381,8 @@ async function main(base) {
       line(false, `${path.padEnd(32)} — HTTPS gate refused it, not a scope problem. ${HTTPS_HINT}`);
       httpsRefused.push(path);
     } else if (res.status === 403) {
-      line(false, `${path.padEnd(32)} — ${tickFor(res, 'no scope for it')}. ${why}`);
-      forbidden.push(`${path}${tickFor(res, '') && ` — ${tickFor(res, '')}`}`);
+      line(false, `${path.padEnd(32)} — ${missingFor(res, 'this key has no access to it')}. ${why}`);
+      forbidden.push(`${path}${missingFor(res, '') && ` — ${missingFor(res, '')}`}`);
     } else if (res.status === 404) {
       line(false, `${path.padEnd(32)} — door not found (HTTP 404). ${why}`);
       missing.push(path);
@@ -392,7 +420,7 @@ async function main(base) {
     } else if (isHttpsRefusal(res)) {
       line(false, `${path.padEnd(32)} — HTTPS gate refused it, not a scope problem. ${HTTPS_HINT}`);
     } else if (res.status === 403) {
-      line(false, `${path.padEnd(32)} — ${tickFor(res, 'no scope')}. ${why}`);
+      line(false, `${path.padEnd(32)} — ${missingFor(res, 'this key has no access to it')}. ${why}`);
     } else {
       line(false, `${path.padEnd(32)} — HTTP ${res.status}. ${why}`);
     }
@@ -485,11 +513,13 @@ async function main(base) {
     }
 
     if (forbidden.length) {
-      console.error('\nThe key is missing a scope for:\n');
+      console.error('\nThe key has no access to:\n');
       for (const m of forbidden) console.error(`    • ${m}`);
-      console.error('\nAsk the merchant to tick these in their API settings and save the key.');
-      console.error('A scope CAN be added to an existing key: open it in CodBrand -> API, tick the');
-      console.error('missing permission and save. Re-issuing the key is not required.');
+      console.error('\nNothing is ticked on a key: a person\'s own key (CodBrand → My AI assistant) can do what');
+      console.error('that person\'s CodBrand roles allow, a key made in CodBrand → API keys what its role allows.');
+      console.error('Ask the shop\'s CodBrand Admin to give each permission named above in CodBrand → Roles, to');
+      console.error('that role. It reaches the key on its next request: no new key is needed. (A key from');
+      console.error('CodBrand → API keys kept to only some of its role\'s permissions is widened on its own form.)');
     }
 
     if (missing.length) {

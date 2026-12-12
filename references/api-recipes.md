@@ -573,9 +573,12 @@ So it is made the same way, whether you add a block or rewrite a seeded one:
    loaded after it, 24px under every divider and rows wrapping.
 3. **Apply the CSS or JavaScript it hands over, at the level it names**, through the store's
    custom-code doors (`/docs/custom_code_css_js`): a surface's design, the store, a page or a product.
-   Each level has its own permission, never part of `write`; a 403 names the tick it needs
-   (`data.missing_grants`: the row and the column on the key's form), and the merchant ticks exactly
-   that. **Read what the level already holds, and merge**: a write replaces the
+   Each level has its own permission, never part of `write`; a 403 names what it needs
+   (`data.missing_grants`: the grant in words, `permissions`, the CodBrand permission that opens it, and
+   `permission_labels`, its name as CodBrand → Roles shows it — the words to give the admin),
+   and the shop's CodBrand Admin gives exactly that permission in CodBrand → Roles, to the role behind
+   the key — or, for a key kept to only some of its role's permissions, on its own form in CodBrand →
+   API keys (`/docs/scopes_and_grants`). **Read what the level already holds, and merge**: a write replaces the
    whole field. Never put it in the content, or in the block's own "Custom CSS" field.
 
 `scripts/handover.mjs` runs `codbrand-content-builder`'s validator on the content of every custom

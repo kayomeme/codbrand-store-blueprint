@@ -3489,9 +3489,16 @@ async function main(base) {
         + imgs.undetermined.slice(0, 5).join(', '));
     }
     if (imgs.noAlt && imgs.noAlt.length) {
-      // A file's alt can be changed after its upload only where the store's api lists that door, and the key holds its scope.
+      // A file's alt can be changed after its upload only where the store's api lists that door, and the key holds its
+      // access type: `/me` → `media.scopes` are this key's own. (`not_granted` holds objects, so it was never matched
+      // against the operation's `scope` string: the hand-over offered the door to keys without it.)
       const edit = (R?.media?.operations ?? []).find((o) => o.method === 'PATCH');
-      const canEdit = edit && !(R.media.not_granted ?? []).includes(edit.scope);
+      const canEdit = edit && (R.media.scopes ?? []).includes(edit.scope);
+      const lack = edit && (R.media.not_granted ?? []).find((g) => (g?.access ?? g) === edit.scope);
+      // `permission_labels`: the same rule, each permission named as CodBrand → Roles shows it (ids from an older plugin).
+      const labelled = lack?.permission_labels != null;
+      const give = [].concat((labelled ? lack.permission_labels : lack?.permissions) ?? [])
+        .map((g) => [].concat(g).map((p) => (labelled ? `"${p}"` : p)).join(' + ')).filter(Boolean).join(' or ');
       const n = imgs.noAlt.length;
       notes.push(`${n} product photo(s) carry no alt text: ${imgs.noAlt.slice(0, 6).map((m) => `${m.name} (id ${m.id})`).join(', ')}${n > 6 ? ', …' : ''}\n` +
         '    A screen reader announces nothing for them and search engines read nothing (WCAG 1.1.1). Each one\'s alt says what\n' +
@@ -3499,7 +3506,8 @@ async function main(base) {
         ? '    Set it with `PATCH media/{id}` and `alt` (`/docs/media_upload`): uploading the same file again returns it unchanged.' +
           (n > 6 ? `\n    Their ids: ${imgs.noAlt.map((m) => m.id).join(', ')}` : '')
         : edit
-          ? `    \`PATCH media/{id}\` changes it, and this key lacks its \`${edit.scope}\` scope: ask the merchant for a key that holds it.`
+          ? `    \`PATCH media/{id}\` changes it, and this key lacks ${lack?.row ?? 'Media'} → ${lack?.column ?? edit.scope}: the shop's CodBrand Admin gives ` +
+            `${give ? `the permission ${give}` : 'that permission'}\n    in CodBrand → Roles, to the role behind the key (a key kept to only some of its role's permissions is widened on its own\n    form in CodBrand → API keys); it reaches the key on its next request.`
           : '    This store\'s api has no door to change it after the upload: the merchant changes it in wp-admin\'s media library.'));
     } else if (imgs.noAlt) line(true, 'every product photo carries alt text');
   }

@@ -107,9 +107,12 @@ applies to every page of the store. Ask the api for `GET /docs/custom_code_css_j
 
 ⚠️ `stores_custom_code` is a SEPARATE permission from `stores_write`, and `preflight.mjs` will not
 catch a missing one — it probes read scopes only, by its own admission. A key that can restyle a store
-may still get a 403 here. If it does, its `data.missing_grants` names the tick — the row and the column on
-the key's permission grid (`Custom code` on the Stores row, where a plugin is too old to name it) — and
-the merchant ticks exactly that and saves; the key does not need reissuing.
+may still get a 403 here. If it does, its `data.missing_grants` names the grant (Stores → Custom code) and
+`permissions`, the CodBrand permission that opens it (`permission_labels`: its name as CodBrand → Roles shows
+it, the words to give the admin). Nothing is ticked on a key: the shop's CodBrand
+Admin gives that permission in CodBrand → Roles, to the role behind the key (a key kept to only some of its
+role's permissions: on its own form in CodBrand → API keys), and it reaches the key on its next request; the
+key does not need reissuing (`/docs/scopes_and_grants`).
 
 ## Fonts
 
