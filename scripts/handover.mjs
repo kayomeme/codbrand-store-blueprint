@@ -2288,7 +2288,7 @@ async function reconcileFeatures(call, R, ctx, recorded, productsRead) {
         '      or, if no door can, tell the merchant and record it OFF until they do.'
       );
     } else if (name === 'countdown' && decision === 'on' && !productsRead.error && !productsRead.rows.some((p) => onTimedSale(p, ctx.clock))) {
-      notes.push('feature `countdown` is ON, but no product has a sale with a start date and an end date still ahead, so the timer shows nowhere now. Tell the merchant it appears when they run a timed sale — do not invent one.');
+      notes.push('feature `countdown` is ON, but no product has a countdown date still ahead or a sale with a start date and an end date still ahead, so the timer shows nowhere now. Tell the merchant it appears when they give a product a countdown date (a launch, a drop) or run a timed sale — do not invent one.');
     } else if (decision === 'on' && feature.goal && (!state || state.main) && rows && rows.count > 0) {
       const goal = await feature.goal(ctx, productsRead, rows, decisionNote(rawValue), call, R);
       problems.push(...goal.problems.map((p) => `feature \`${rawKey}\` (${feature.label}) — ${p}`));
@@ -2381,8 +2381,15 @@ function tracksStock(p) {
   return String(p.stock_mode ?? 'off') !== 'off';
 }
 
-/** A product the countdown can render on: a sale price, with a start date and an end date still ahead. */
+/** A product the countdown can render on: its own countdown date still ahead, at any price (a launch, a drop); else a
+ *  sale price with a start date and an end date still ahead. A store whose products door has no countdown date leaves
+ *  only the sale. */
 function onTimedSale(p, clock) {
+  const own = String(p.countdown_end_date ?? '').trim();
+  if (own) {
+    const at = storeTime(own, clock);
+    if (Number.isNaN(at) || at > Date.now()) return true;
+  }
   if (!(Number(p.sale_price) > 0) || String(p.sale_from ?? '').trim() === '') return false;
   const to = String(p.sale_to ?? '').trim();
   if (!to) return false;
