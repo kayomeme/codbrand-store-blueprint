@@ -1082,6 +1082,30 @@
     }
     return false;
   };
+  // A text page laid out in one reading column: its title and its text start together on the edge of one centred column,
+  // the header and the footer staying on the page edge. The title's own text is then its ruler. Only when all of it holds:
+  // a box around the title starts where it does, as far from the other side, no wider than a reading column (800px:
+  // about what 80 characters of body text take), and of the texts under the title that start a row one at least starts on
+  // that edge and none outside it. A title out of line with its own text is still a finding. Measured on one store: seven
+  // text pages in a 720px column, each title "360px from the left edge, the header 135px".
+  const READING = 800;
+  const inReadingColumn = (p) => {
+    const x = startOf(p.start.r);
+    let column = false;
+    for (let a = p.el; a && a !== document.body && !column; a = a.parentElement) {
+      const b = box(a);
+      const cs = getComputedStyle(a);
+      const inner = { left: b.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft), right: b.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight) };
+      column = [b, inner].some((r) => r.right - r.left <= READING && Math.abs(startOf(r) - x) <= 2 && Math.abs(endOf(r) - x) <= 2);
+    }
+    if (!column) return false;
+    const bottom = box(p.el).bottom;
+    const fixed = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).position === 'fixed') return true; return false; };
+    const under = texts.filter((t) => t.rects[0].top >= bottom - 1 && !parts.some((o) => o.el.contains(t.el)) && !centred(t.el) && !moving(t.el) && !fixed(t.el));
+    const lines = under.flatMap((t) => t.rects.map((r) => ({ t, r })));
+    const starts = lines.filter((l) => !lines.some((o) => overlapY(o.r, l.r) > 0 && startOf(o.r) < startOf(l.r) - 2)).map((l) => startOf(panelOf(l.t.el) || l.r));
+    return starts.some((v) => Math.abs(v - x) <= 2) && !starts.some((v) => v < x - 2);
+  };
   if (rows.length) {
     const ref = rows[0];
     const x0 = round(startOf(ref.start.r));
@@ -1097,7 +1121,7 @@
         continue;
       }
       const x = round(startOf(p.start.r));
-      if (Math.abs(x - x0) <= 2 || onRuler(x)) continue;
+      if (Math.abs(x - x0) <= 2 || onRuler(x) || (p.name === 'the page title' && inReadingColumn(p))) continue;
       flag('L5', describe(p.el), `${p.name} starts ${x}px from the ${side} edge, ${ref.name} ${x0}px — the parts stacked on every page share one edge: set ${p.name}'s side space so its content starts where ${ref.name}'s does`, { rule: 'edge ruler', measured: x, expected: x0, design: designOf(p.el), at: p.el });
     }
     if (edgeWant && (phone ? Math.abs(x0 - edgeWant) > 2 : x0 < edgeWant - 2)) {
@@ -1477,19 +1501,24 @@
     return items;
   };
   const shorterOnLine = (row, r) => itemsOf(row).some((o) => o.ink && o.r.height > r.height + 1 && Math.abs((o.r.top + o.r.bottom) / 2 - (r.top + r.bottom) / 2) <= 1.5);
+  // An item is set aside only when a taller one is what the eye meets there. A text whose line fills the row from edge to
+  // edge of its tallest box (its box a pixel or two shorter) is the row's top and bottom, whatever the taller box draws.
+  // Measured on one store: a cart's title on its 24px row, beside a 24px box drawing an 18px arrow — 24px of space over
+  // the row read as 27, the 3px over the arrow added.
+  const setAside = (row, r, e) => shorterOnLine(row, r) && !itemsOf(row).every((o) => !o.ink || o.r.height <= r.height + 1 || (e.top <= o.r.top + 0.5 && e.bottom >= o.r.bottom - 0.5));
   // The extent each element shows ABOVE and UNDER: the same inks, less a shorter item's of a centred row (for that row
   // and what holds it).
   const yext = new Map();
   for (const k of inks) {
     let r = { top: k.r.top, bottom: k.r.bottom, left: k.r.left, right: k.r.right };
-    let lifted = k.kind === 'text' && centredRow(k.el) && shorterOnLine(k.el, k.r);
+    let lifted = k.kind === 'text' && centredRow(k.el) && setAside(k.el, k.r, k.r);
     for (let a = k.el; a && a !== document.documentElement && !lifted; a = a.parentElement) {
       const e = yext.get(a);
       if (!e) yext.set(a, { top: r.top, bottom: r.bottom }); else { e.top = Math.min(e.top, r.top); e.bottom = Math.max(e.bottom, r.bottom); }
       if (outOfFlow(a) && !(k.kind === 'media' && coversHost(a))) break;
       if (a !== k.el && clips(a)) { r = cut(r, box(a)); if (empty(r)) break; }
       const up = a.parentElement;
-      if (up && centredRow(up) && !outOfFlow(a) && shorterOnLine(up, box(a))) lifted = true;
+      if (up && centredRow(up) && !outOfFlow(a) && setAside(up, box(a), ext.get(a))) lifted = true;
     }
   }
   const yTop = (el) => (yext.get(el) || ext.get(el)).top;
@@ -1940,6 +1969,22 @@
       return false;
     };
     const fields = qa('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea').filter((c) => !hidden(c));
+    // A text's height here: its font's, at most its line's, in the middle of that line. The browser rounds the font's
+    // rectangle to whole pixels, up to one off its line, and a font taller than its line runs past it with nothing drawn
+    // there. Measured on one store: a summary row 32 / 33px in its box read 31 / 34 (its title's rectangle 1px high), and
+    // a rating's box with 16px all round read 13 / 18 (its stars' rectangle 24px on an 18px line). `line` is the whole
+    // line: content is off its middle only when it is off by its letters AND by its lines, since two lines one over the
+    // other keep different room round their letters (that rating's count, 13px on a 19.5px line).
+    const onItsLine = (k) => {
+      const g = k.glyph;
+      let blk = k.el;
+      while (blk.parentElement && climbs(blk)) blk = blk.parentElement;
+      const line = lineBase(k.el, g, blk);
+      const mid = (line.top + line.bottom) / 2;
+      if (Math.abs((g.top + g.bottom) / 2 - mid) > 1) return g;
+      const h = Math.min(g.bottom - g.top, line.bottom - line.top);
+      return { left: g.left, right: g.right, top: mid - h / 2, bottom: mid + h / 2, line };
+    };
     for (const el of qa('body *')) {
       if (SKIP.has(el.tagName.toUpperCase()) || /^(INPUT|SELECT|TEXTAREA|IMG|VIDEO|PICTURE|CANVAS|IFRAME)$/.test(el.tagName) || hidden(el) || offWindow(el)) continue;
       const p = paintOf(el);
@@ -1960,7 +2005,7 @@
       const own = [];
       for (const k of inks) {
         if ((k.el === el && k.kind !== 'text') || !el.contains(k.el) || k.kind === 'line' || k.kind === 'ad' || pinnedIn(k.el, el)) continue;
-        own.push(k.kind === 'text' ? k.glyph : k.r);
+        own.push(k.kind === 'text' ? onItsLine(k) : k.r);
       }
       for (const f of fields) if (el.contains(f) && !pinnedIn(f, el)) own.push(box(f));
       const ink = own.filter((g) => g && g.bottom - g.top > 0.5 && g.right - g.left > 0.5);
@@ -1982,6 +2027,9 @@
         .reduce((sum, x) => sum + Math.max(0, parseFloat(csOf(x).paddingBottom) - (parseFloat(x.getAttribute('data-cl-pad-base')) || 0)), 0);
       const below = r.bottom - parseFloat(cs.borderBottomWidth) - bot - room;
       if (above < 0 || below < 0 || Math.abs(above - below) <= 2) continue;
+      const lineTop = Math.min(...ink.map((g) => (g.line || g).top));
+      const lineBot = Math.max(...ink.map((g) => (g.line || g).bottom));
+      if (Math.abs((above - (top - lineTop)) - (below - (lineBot - bot))) <= 2) continue;
       const key = `${sig(el)}|${round(above)}|${round(below)}`;
       const g = groups.get(key) || { el, above, below, count: 0, all: [] };
       g.count++;

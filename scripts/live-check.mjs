@@ -193,8 +193,14 @@ await new Promise((r) => ws.addEventListener('open', r, { once: true }));
 let seq = 0;
 const pending = new Map();
 const events = [];
+// The page's own last answer (not a frame's in it): whether Cloudflare sent its challenge page instead of the store. It says
+// so in a header, on every kind of challenge page and in every language (Cloudflare's docs, "Detect a Challenge Page response").
+let challenged = false;
 ws.addEventListener('message', (m) => {
   const msg = JSON.parse(m.data);
+  if (msg.method === 'Network.responseReceived' && msg.params.type === 'Document' && msg.params.frameId === pageTarget.id) {
+    challenged = Object.entries(msg.params.response.headers || {}).some(([k, v]) => k.toLowerCase() === 'cf-mitigated' && /challenge/i.test(v));
+  }
   if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); } else if (msg.method) events.push(msg.method);
 });
 const send = (method, params = {}) => new Promise((res) => { const i = ++seq; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
@@ -205,6 +211,7 @@ const evaluate = async (expression) => {
 const desktopUA = String((await send('Browser.getVersion')).result?.userAgent || '').replace('HeadlessChrome', 'Chrome');
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
 await send('Page.enable');
+await send('Network.enable');
 await send('DOM.enable');
 await send('CSS.enable');
 const JOINS = readFileSync(join(here, 'joins.js'), 'utf8');
@@ -247,7 +254,9 @@ async function open(url, width) {
   // A consent banner: declined, the choice a shopper makes that keeps the least (it would cover the page's end).
   await evaluate("(() => { const b = Array.from(document.querySelectorAll('button, a')).find((x) => /^(refuser|tout refuser|reject|reject all|decline|deny|رفض)$/i.test((x.innerText || '').trim()) && x.getBoundingClientRect().width > 0); if (b) b.click(); return !!b; })()");
   await sleep(400);
-  const challenge = await evaluate("/just a moment|verify you are human|checking your browser|attention required/i.test(document.title + ' ' + (document.body ? document.body.innerText.slice(0, 400) : '')) || !!document.querySelector('#challenge-form, .cf-challenge, [id^=cf-chl]')");
+  // The host's bot check, not the store's own: a store with Turnstile on its order form holds fields whose ids start the same
+  // (cf-chl-widget-…). Measured on one store: its selling product pages and its checkout skipped as "the host's bot check".
+  const challenge = challenged || await evaluate("/just a moment|verify you are human|checking your browser|attention required/i.test(document.title + ' ' + (document.body ? document.body.innerText.slice(0, 400) : '')) || !!document.querySelector('#challenge-form, .cf-challenge, [id^=cf-chl]:not([id^=cf-chl-widget])')");
   return { phone, challenge };
 }
 const slug = (t) => `${(t.type || 'page').replace(/[^a-z0-9]+/gi, '-')}-${new URL(t.url).pathname.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'root'}`.toLowerCase().slice(0, 80);
