@@ -27,7 +27,11 @@ Five of these orderings are hard constraints, not preferences. Each one has bitt
 
 - **4 before 5** — every style value references `var(--cl-*)`. Write styles before the palette exists and they point at nothing.
 - **`store_settings` before any design** — it owns reading direction and the page width, and its compiled CSS is the ONLY definition of the `.cl-boxed-mode*` container classes the designs are laid out inside. Skip it and every section renders unbounded, on a store the api reports as correct.
-- **8 after 7** — a menu cannot link to `/about` before `/about` exists.
+- **8 after 7** — a menu cannot link to a page before it exists. **Every link in a menu, a button or a card is the item's own
+  `url`, read from its door once it is published** (a draft's is empty): the word before a slug is the store's choice —
+  `/products/…` in one store, `/product/…` in another — so a path you write yourself can be a 404. The words are the
+  merchant's: leave them as the store has them (a new store has Shopify's, which a shop coming from Shopify needs). If they
+  want others, change them before any content is written, because nothing redirects the old links (`GET /docs/store_settings`).
 - **Assign every product to a real category before deleting any category** — deleting a seeded one orphans them.
 - **Design before you show content** — an unstyled page makes a merchant judge the copy by the styling.
 

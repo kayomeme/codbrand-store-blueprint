@@ -129,13 +129,21 @@ for (const [k, type] of Object.entries(FUNNEL)) addTarget(pageUrl(store?.[k]), t
 if (store?.search_page_id && pageUrl(store.search_page_id)) addTarget(`${pageUrl(store.search_page_id).replace(/\/+$/, '')}/?cl_search=a`, 'search');
 for (const p of pages.rows || []) {
   if (p.status !== 'publish' || Number(p.id) === Number(store?.thankyou_page_id)) continue;
+  // The page the store keeps its content pages under, only a list of them: made by the store, linked from nowhere.
+  if (new RegExp(`^\\s*<!-- wp:page-list \\{"parentPageID":${Number(p.id)}\\} /-->\\s*$`).test(p.content ?? '')) continue;
   addTarget(p.url, 'page');
 }
 if (opt('--thankyou')) addTarget(opt('--thankyou'), 'thank-you'); else notMeasured.push('the thank-you page — it needs an order: pass --thankyou <its address after a test order>');
 const cats = await walk('categories');
 addTarget((cats.rows || []).find((c) => c.url)?.url, 'category');
-addTarget(`${SITE}/product`, 'all products');
-const products = (await walk('products')).rows || [];
+// Published ones only: a draft has no address, and one first in the list left the product page unmeasured.
+const products = ((await walk('products')).rows || []).filter((p) => p.url && String(p.status ?? 'publish') === 'publish');
+// The word before a product's link is the store's own choice (store_settings → `links`); the page at the word alone lists
+// every product. A store that does not say: as one of its products' links has it.
+const links = await call('store_settings');
+const productWord = encodeURI((links.body?.links ?? links.body?.data?.links)?.product_link_word || '')
+  || (products[0] && new URL(products[0].url).pathname.split('/').filter(Boolean).at(-2)) || 'product';
+addTarget(`${SITE}/${productWord}`, 'all products');
 const soldOut = (p) => p.stock_mode && p.stock_mode !== 'off' && Number(p.stock_qty) <= 0 && p.allow_backorders !== 'yes';
 const hasOptions = (p) => (Array.isArray(p.variations) ? p.variations.length : Number(p.variations) || 0) > 0;
 // A product sold through partners' links has no add-to-cart: it is measured as itself, never the one that sells.
@@ -155,7 +163,7 @@ addTarget(products.find((p) => sells(p) && hasOptions(p))?.url, 'product with op
 addTarget(products.find(soldOut)?.url, 'product sold out');
 addTarget(products.find((p) => linksOut.has(String(p.id)))?.url, 'product sold through links');
 addTarget(`${SITE}/live-check-missing-page-${Date.now()}`, '404');
-for (const u of ONLY || []) if (!targets.some((t) => pathKey(t.url) === pathKey(u))) targets.push({ url: u, type: /\/product\/[^/]+$/.test(u) ? 'product' : 'page' });
+for (const u of ONLY || []) if (!targets.some((t) => pathKey(t.url) === pathKey(u))) targets.push({ url: u, type: pathKey(u).split('/').at(-2) === productWord ? 'product' : 'page' });
 // The cart and the checkout as a shopper meets them: with a product in the cart (an empty cart shows no lines, no coupon,
 // no summary to judge). They are measured last, after a product is added.
 const LAST = ['cart', 'checkout'];

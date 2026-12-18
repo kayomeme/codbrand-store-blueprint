@@ -2656,10 +2656,14 @@ function checkJoins(dir, site, store, quickview, ctx = {}) {
   // What the store shows: every published page, and the page types a shopper meets.
   const want = [];
   const homeKey = norm(site);
+  // A result saved by hand may name no page type: its address tells, by the words this store puts before its links.
+  const word = (key, older) => (ctx.links?.[key] ? encodeURI(ctx.links[key]).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : older);
+  const [productWord, categoryWord] = [word('product_link_word', 'product'), word('collection_link_word', 'product[_-]cat(?:egory)?')];
+  const at = (path) => new RegExp(`/${path}$`);
   want.push({ name: 'home', ok: (r) => r.page === homeKey || r.type === 'home' });
-  want.push({ name: 'a category', ok: (r) => r.type === 'category' || /\/product[_-]cat(egory)?\//.test(r.page) });
-  want.push({ name: 'the all-products page', ok: (r) => r.type === 'all products' || /\/product$/.test(r.page) });
-  want.push({ name: 'a product', ok: (r) => r.type.startsWith('product') && r.type !== 'products' || /\/product\/[^/]+$/.test(r.page) });
+  want.push({ name: 'a category', ok: (r) => r.type === 'category' || at(`${categoryWord}/.+`).test(r.page) });
+  want.push({ name: 'the all-products page', ok: (r) => r.type === 'all products' || at(productWord).test(r.page) });
+  want.push({ name: 'a product', ok: (r) => r.type.startsWith('product') && r.type !== 'products' || at(`${productWord}/[^/]+`).test(r.page) });
   want.push({ name: 'a missing page (404)', ok: (r) => r.type === '404' });
   const thankyouId = Number(store?.thankyou_page_id);
   for (const p of ctx.pages ?? []) {
@@ -2944,6 +2948,15 @@ function designStrings(value, out = []) {
   return out;
 }
 
+/** A page's or a post's own address: the word before its slug is the store's choice, and a draft has none yet. */
+function addressOf(p) {
+  try { return new URL(p.url).pathname; } catch { return `/${p.slug}/`; }
+}
+
+/** The page the store keeps its content pages under (`/pages/`), holding only the list of them: made by the store, hidden
+ *  from search engines, linked from nowhere on purpose. A page the merchant wrote at that address is theirs, and checked. */
+const isPagesIndex = (p) => new RegExp(`^\\s*<!-- wp:page-list \\{"parentPageID":${Number(p.id)}\\} /-->\\s*$`).test(p.content ?? '');
+
 /* ── 21 · what WordPress left, and the store page nothing links to ─────────────────────────────────────
  * WordPress's own sample page and first post stay published until someone removes them, and a store page
  * no menu, footer or page links to is a page no shopper finds. Measured on one store: the sample page (with
@@ -2955,11 +2968,11 @@ async function checkLeftovers(call, R, store, pagesRead, siteUrl, publicHome) {
   const notes = [];
   if (pagesRead.error) return { problems, notes: [`WordPress's sample content and unlinked pages were NOT checked — ${pagesRead.error}.`] };
   const published = pagesRead.rows.filter((p) => String(p.status ?? 'publish') === 'publish');
-  const leftovers = published.filter((p) => p.slug === 'sample-page').map((p) => `the page "${clip(p.title ?? '', 40)}" (/${p.slug}/)`);
+  const leftovers = published.filter((p) => p.slug === 'sample-page').map((p) => `the page "${clip(p.title ?? '', 40)}" (${addressOf(p)})`);
   const posts = await walk(call, pathFor('posts', 'posts', R));
   if (!posts.error) {
     leftovers.push(...posts.rows.filter((p) => p.slug === 'hello-world' && String(p.status ?? 'publish') === 'publish')
-      .map((p) => `the post "${clip(p.title ?? '', 40)}" (/${p.slug}/)`));
+      .map((p) => `the post "${clip(p.title ?? '', 40)}" (${addressOf(p)})`));
   }
   if (leftovers.length) {
     problems.push(`WordPress's sample content is still published: ${leftovers.join(', ')}. A shopper can land on it, and the\n` +
@@ -2985,7 +2998,7 @@ async function checkLeftovers(call, R, store, pagesRead, siteUrl, publicHome) {
   };
   collect(publicHome.html, '/');
   for (const p of published) {
-    const path = pathOf(p.url ?? `/${p.slug}/`);
+    const path = pathOf(addressOf(p));
     if (!path) continue;
     try {
       await pace();
@@ -2996,10 +3009,10 @@ async function checkLeftovers(call, R, store, pagesRead, siteUrl, publicHome) {
   /* The pages a shopper reaches by acting, not by a link: the cart, the checkout, the thank-you page, search. */
   const reached = new Set(['cart_page_id', 'checkout_page_id', 'thankyou_page_id', 'search_page_id'].map((k) => Number(store?.[k])).filter((n) => n > 0));
   const front = (p) => p.is_front_page === true || String(p.is_front_page) === 'yes';
-  const unlinked = published.filter((p) => !reached.has(Number(p.id)) && !front(p) && !linked.has(pathOf(p.url ?? `/${p.slug}/`)));
+  const unlinked = published.filter((p) => !reached.has(Number(p.id)) && !front(p) && !linked.has(pathOf(addressOf(p))));
   if (unlinked.length) {
     notes.push(`${unlinked.length} published page(s) no menu, footer or page links to, so no shopper finds them: ` +
-      unlinked.slice(0, 10).map((p) => `"${clip(p.title ?? '', 30)}" (/${p.slug}/)`).join(', ') + (unlinked.length > 10 ? ', …' : '') + '.\n' +
+      unlinked.slice(0, 10).map((p) => `"${clip(p.title ?? '', 30)}" (${addressOf(p)})`).join(', ') + (unlinked.length > 10 ? ', …' : '') + '.\n' +
       '    Link each from a menu or the footer, or take it off the site when it is not meant for shoppers.');
   }
   return { problems, notes };
@@ -3480,6 +3493,7 @@ async function main(base) {
   const productsRead = await walk(call, pathFor('products', 'products', R));
   /* The store's pages, read once: their images, their words, their links and their custom code are checked below. */
   const pagesRead = await walk(call, pathFor('pages', 'pages', R));
+  if (pagesRead.rows) pagesRead.rows = pagesRead.rows.filter((p) => !isPagesIndex(p));
   const imgs = await checkImages(call, R, productsRead);
   if (imgs.skipped) {
     line(false, `${imgs.skipped} — images NOT checked, and not passed`);
@@ -3644,7 +3658,7 @@ async function main(base) {
     if (!siteLogo && imageless.length) {
       problems.push(
         `\`site_logo_id\` on \`stores\` is NOT SET, and ${imageless.length} published page(s) have no image of their own ` +
-        `(${imageless.slice(0, 4).map((p) => `/${p.slug}/`).join(', ')}${imageless.length > 4 ? ', …' : ''}):\n` +
+        `(${imageless.slice(0, 4).map(addressOf).join(', ')}${imageless.length > 4 ? ', …' : ''}):\n` +
         '      shared on WhatsApp or Instagram they show no picture, and search engines get no Organization logo.\n' +
         '      A text wordmark still wants a brand image there — it draws nothing in the header. Upload one (square\n' +
         '      shares best) and point `site_logo_id` at it. See api-recipes.md → "The header".'
@@ -3825,7 +3839,7 @@ async function main(base) {
   const settingsRead = await call(pathFor('store_settings', 'store_settings', R));
   const sources = [
     ...(pagesRead.rows ?? []).filter((p) => String(p.status ?? 'publish') === 'publish')
-      .map((p) => ({ where: `page "${clip(p.title ?? '', 30)}" (/${p.slug}/)`, text: `${p.title ?? ''} ${p.content ?? ''}` })),
+      .map((p) => ({ where: `page "${clip(p.title ?? '', 30)}" (${addressOf(p)})`, text: `${p.title ?? ''} ${p.content ?? ''}` })),
     ...(cb.rows ?? []).map((b) => ({ where: `custom block #${b.id}`, text: b.content })),
     ...(reviewsRead.rows ?? []).map((r) => ({ where: `review #${r.id}`, text: `${r.title ?? ''} ${r.content ?? ''} ${r.author ?? ''}` })),
     ...designs.map((d) => ({ where: `design ${d.label}`, text: designStrings(d.settings).join(' | ') })),
@@ -3957,8 +3971,8 @@ async function main(base) {
   }
 
   /* ── the live check: live-check.mjs's (or joins.js's) saved results ──────────────────────────────────────────────── */
-  const browserPass = checkJoins(joinsDir, base, store, quickviewShown, {
-    pages: pagesRead.rows ?? [], pluginVersion: me.body.plugin_version, decisions: recorded?.decisions?.spacing?.value?.decisions });
+  const browserPass = checkJoins(joinsDir, siteUrl, store, quickviewShown, {
+    pages: pagesRead.rows ?? [], links: settingsRead.body?.links ?? settingsRead.body?.data?.links, pluginVersion: me.body.plugin_version, decisions: recorded?.decisions?.spacing?.value?.decisions });
   problems.push(...browserPass.problems);
   notes.push(...(browserPass.notes ?? []));
   if (!browserPass.problems.length) {
