@@ -2381,15 +2381,19 @@ function tracksStock(p) {
   return String(p.stock_mode ?? 'off') !== 'off';
 }
 
+/** A product whose own countdown date is still ahead; one already past shows no timer. */
+function countdownDateAhead(p, clock) {
+  const own = String(p.countdown_end_date ?? '').trim();
+  if (!own) return false;
+  const at = storeTime(own, clock);
+  return Number.isNaN(at) || at > Date.now();
+}
+
 /** A product the countdown can render on: its own countdown date still ahead, at any price (a launch, a drop); else a
  *  sale price with a start date and an end date still ahead. A store whose products door has no countdown date leaves
  *  only the sale. */
 function onTimedSale(p, clock) {
-  const own = String(p.countdown_end_date ?? '').trim();
-  if (own) {
-    const at = storeTime(own, clock);
-    if (Number.isNaN(at) || at > Date.now()) return true;
-  }
+  if (countdownDateAhead(p, clock)) return true;
   if (!(Number(p.sale_price) > 0) || String(p.sale_from ?? '').trim() === '') return false;
   const to = String(p.sale_to ?? '').trim();
   if (!to) return false;
@@ -3919,6 +3923,11 @@ async function main(base) {
   const dated = [];
   if (designs.some((d) => d.type === 'product' && yes(d.settings.p_countdown_is_active))) dated.push('the product countdown');
   if (!productsRead.error && productsRead.rows.some((p) => String(p.sale_to ?? '').trim() !== '')) dated.push('sales with an end date');
+  /* A product's own countdown date reaches a shopper through the product page's timer or the sticky bar's. */
+  const timerShown = designs.some((d) => d.type === 'product' && (yes(d.settings.p_countdown_is_active) ||
+    (yes(d.settings.sticky_button_is_active) && (d.settings.sticky_button_countdown_display ?? 'hide') !== 'hide')));
+  const dateClock = siteClock(me.body);
+  if (timerShown && !productsRead.error && productsRead.rows.some((p) => countdownDateAhead(p, dateClock))) dated.push('products with a countdown date');
   if (designs.some((d) => d.type === 'topbar' && (asArray(d.settings.topbar_messages) ?? [])
     .some((m) => ['start_date', 'end_date', 'countdown_target'].some((k) => String(m?.[k] ?? '').trim() !== '')))) dated.push('dated topbar messages');
   const clockAt = zone ? 'the site runs on UTC' : `the site keeps a fixed offset (${me.body.utc_offset ?? 'unknown'}) and no time zone`;
