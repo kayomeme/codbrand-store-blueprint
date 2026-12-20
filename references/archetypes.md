@@ -85,10 +85,11 @@ one. Measured on its own twelve files: **zero** mentions of stories, quantity of
 coupons, countdown, reviews, tracking or quickview. Every storefront it built was a catalogue with a
 palette.
 
-**The inventory is NOT here. Ask the install.** `preflight.mjs` prints what `GET /me` returns for
-that site — `qty_offers`, `product_variations`, `product_upsells`, `quickview`, `stories`,
-`coupons`, `stock_waitlist`, `reviews` and the rest. A capability absent from `/me` is absent from
-that install, whatever this file says. **What lives here is only which ones to REACH FOR**, which is
+**The inventory is NOT here. Ask the install.** The map (`GET /actions`) has a subject for each:
+`qty_offers`, `product_variations`, `product_upsells`, `quickview`, `stories`, `coupons`,
+`stock_waitlist`, `reviews` and the rest. One that is not in the map does not exist there **or is not
+allowed to your key**: open one of its actions by name (`GET /actions/coupons_list`), and a `403`
+names the missing right, which the merchant can give; a `404` means it is not there. **What lives here is only which ones to REACH FOR**, which is
 judgement and cannot be derived from a list of resource names.
 
 | archetype | reach for | leave alone unless asked |
@@ -137,8 +138,8 @@ right column and not the left:
 
 ## The checklist
 
-**What the install HAS still comes from the install** — `preflight.mjs` prints what `GET /me`
-returns, and a capability absent there is absent whatever this file says. What lives here is the
+**What the install HAS still comes from the install** — the subjects of its map (`GET /actions`),
+whatever this file says. What lives here is the
 LABEL for each one, because a merchant can judge the right column and not the left:
 
 | the resource | how you write it on the checklist |
@@ -153,8 +154,8 @@ LABEL for each one, because a merchant can judge the right column and not the le
 | `stock_waitlist` | **Back-in-stock alerts** — customers leave an email when something sells out |
 | `tracking_*` | **Ad tracking** — Facebook, TikTok, Snapchat, GA4, Google Ads |
 
-⚠️ **Two things on the checklist are NOT resources, so `/me` will never list them.** They are design
-settings, and a checklist built only from `/me` silently drops them — including `countdown`, which
+⚠️ **Two things on the checklist have no subject of their own in the map.** They are design
+settings, and a checklist built only from its subjects silently drops them — including `countdown`, which
 the reach-for table above names for three archetypes:
 
 | | |

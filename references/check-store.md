@@ -86,8 +86,9 @@ Write everything in English, whatever language the store is in: the report is fo
   user marks that the check does not report is a gap in the check first** — this skill's live check, with your
   measurement — whatever else caused it.
 - **The question that matters most: is it really missing, or does it already exist?** Before you
-  call anything missing, check the api (`GET /me`, `GET /openapi`, `GET /docs/{slug}`, and the
-  `settings_schema` a design returns) and the skills (this skill's SKILL.md, references and
+  call anything missing, check the api (`GET /actions?search=two+words`, in two or three wordings, the one action
+  it names, its pages `GET /docs/{slug}`, and the `settings_schema` a design returns; an action your key may
+  not use answers `403`, not "missing") and the skills (this skill's SKILL.md, references and
   scripts, and `codbrand-content-builder`). If it exists, the gap is a mistake (you did not use it)
   or a resource that did not make it clear. It is never a request to build it again. Rebuilding
   something that already exists is the most expensive mistake this review can cause.
