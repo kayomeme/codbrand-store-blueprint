@@ -30,11 +30,10 @@
  * the page — references/spacing.md → "The check"). Exit 0: every page was measured; 1: something was not (named).
  * Findings are not failures here: handover.mjs judges them. No dependencies (Node 22+, its own WebSocket).
  */
-import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startBrowser } from './browser.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -183,9 +182,8 @@ const CANDIDATES = [process.env.CHROME,
   '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'].filter(Boolean);
 const chrome = CANDIDATES.find((p) => existsSync(p));
 if (!chrome) { say('No Chrome found: install Google Chrome, or set CHROME to its path.'); process.exit(1); }
-const profile = mkdtempSync(join(tmpdir(), 'live-check-'));
-const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
-  '--no-default-browser-check', '--hide-scrollbars', '--window-size=1440,900', 'about:blank'], { stdio: 'ignore' });
+const { profile, close } = startBrowser('live-check', chrome, ['--headless=new', '--remote-debugging-port=0', '--no-first-run',
+  '--no-default-browser-check', '--hide-scrollbars', '--window-size=1440,900', 'about:blank']);
 let port = null;
 for (let i = 0; i < 100 && !port; i++) {
   await sleep(150);
@@ -195,7 +193,7 @@ let pageTarget = null;
 for (let i = 0; i < 50 && port && !pageTarget; i++) {
   try { pageTarget = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())).find((t) => t.type === 'page'); } catch { await sleep(200); }
 }
-if (!pageTarget) { say(`Chrome did not start (${chrome}).`); proc.kill(); process.exit(1); }
+if (!pageTarget) { say(`Chrome did not start (${chrome}).`); process.exit(1); }
 const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener('open', r, { once: true }));
 let seq = 0;
@@ -285,8 +283,8 @@ async function measure(t, width, label, overlay) {
     for (let i = 0; i < count; i++) {
       if (!overlay) await evaluate(`scrollTo(0, ${i * vh}); 1`);
       await sleep(250);
-      const shot = await send('Page.captureScreenshot', { format: 'png' });
-      if (shot.result?.data) { const f = `${name}-strip-${String(i + 1).padStart(2, '0')}.png`; writeFileSync(join(OUT, f), Buffer.from(shot.result.data, 'base64')); strips.push(f); }
+      const shot = await send('Page.captureScreenshot', { format: 'webp', quality: 85 });
+      if (shot.result?.data) { const f = `${name}-strip-${String(i + 1).padStart(2, '0')}.webp`; writeFileSync(join(OUT, f), Buffer.from(shot.result.data, 'base64')); strips.push(f); }
     }
     await evaluate("document.querySelectorAll('[data-cl-joins-draw]').forEach((n) => n.parentNode.removeChild(n)); scrollTo(0, 0); 1");
   }
@@ -471,7 +469,5 @@ for (const n of notMeasured) say(`  not measured: ${n}`);
 // Every overlay that did not open, said out loud: a silent skip reads as a pass.
 for (const p of index.pages) for (const [name, v] of Object.entries(p.overlays)) if (!Array.isArray(v)) say(`  NOT MEASURED: ${name} on ${p.type} (${p.url}) — ${v}`);
 ws.close();
-proc.kill();
-await sleep(500);
-try { rmSync(profile, { recursive: true, force: true }); } catch { /* Chrome still releasing it */ }
+await close();
 process.exit(failed ? 1 : 0);
