@@ -222,9 +222,12 @@ await send('DOM.enable');
 await send('CSS.enable');
 const JOINS = readFileSync(join(here, 'joins.js'), 'utf8');
 
-const ERROR_PAGE = `(() => { const nav = performance.getEntriesByType('navigation')[0]; const s = nav && nav.responseStatus;
+const ERROR_PAGE = `(() => {
+  // The browser's own page: the connection failed, nothing of the store came.
+  if (location.protocol === 'chrome-error:') return 'the page did not open' + ((document.body ? document.body.innerText : '').match(/ERR_[A-Z_]+/) || ['']).map((m) => m && ', ' + m)[0];
+  const nav = performance.getEntriesByType('navigation')[0]; const s = nav && nav.responseStatus;
   const m = (document.title + ' ' + (document.body ? document.body.innerText.slice(0, 400) : '')).match(/error establishing a database connection|there has been a critical error on this website|briefly unavailable for scheduled maintenance/i);
-  return s >= 500 ? 'HTTP ' + s + (m ? ', "' + m[0] + '"' : '') : m ? '"' + m[0] + '"' : null; })()`;
+  return s >= 500 ? 'the server answered its error page, HTTP ' + s + (m ? ', "' + m[0] + '"' : '') : m ? 'the server answered its error page, "' + m[0] + '"' : null; })()`;
 async function open(url, width) {
   const phone = width < PHONE_BELOW;
   // A fresh device each time: switching a tab from 1440 to a phone kept the earlier zoom (a "390" page drawn 601 wide).
@@ -237,7 +240,8 @@ async function open(url, width) {
     { name: 'hover', value: phone ? 'none' : 'hover' }, { name: 'any-hover', value: phone ? 'none' : 'hover' }] });
   const go = async () => { events.length = 0; await send('Page.navigate', { url }); for (let i = 0; i < 150 && !events.includes('Page.loadEventFired'); i++) await sleep(200); await sleep(2500); };
   await go();
-  // The server's error page is not the page (a database that did not answer, a fatal error, maintenance): tried once more
+  // The server's error page is not the page (a database that did not answer, a fatal error, maintenance), nor is the
+  // browser's own when the connection failed (measured on one store: its home page judged on it): tried once more
   // after a pause, then named. Measured on one store: "Error establishing a database connection" measured as its About page.
   let error = await evaluate(ERROR_PAGE);
   if (error) { await sleep(8000); await go(); error = await evaluate(ERROR_PAGE); }
@@ -406,7 +410,7 @@ for (const t of targets) {
   for (const width of WIDTHS) {
     const o = await open(t.url, width);
     if (o.challenge) { entry.errors.push(`${width}: the host's bot check answered — measure this page by hand`); failed++; break; }
-    if (o.error) { entry.errors.push(`${width}: the server answered its error page (${o.error}) — not measured: measure this page again`); failed++; continue; }
+    if (o.error) { entry.errors.push(`${width}: ${o.error} — not measured: measure this page again`); failed++; continue; }
     const hasToggles = await evaluate("document.querySelectorAll('details, [is_open]').length");
     // Open: every collapsible that opens in the page's flow. A dropdown (a filter's choices dropping over the cards) is
     // an overlay a shopper opens one at a time — measured alone below; opening them all at once laid each over the next.
@@ -421,7 +425,8 @@ for (const t of targets) {
     const missed = (name, why) => { if (!Array.isArray(entry.overlays[name])) entry.overlays[name] = why; };
     for (const ov of OVERLAYS) {
       if (!ov.on.includes(t.type) || (ov.phone && width >= PHONE_BELOW) || (ov.wide && width < PHONE_BELOW)) continue;
-      if ((await open(t.url, width)).error) { missed(ov.name, 'not measured: the server answered its error page'); continue; }
+      const again = await open(t.url, width);
+      if (again.error) { missed(ov.name, `not measured: ${again.error}`); continue; }
       await evaluate(`window.__clMinH = ${Number(ov.minHeight) || 60}; 1`);
       await evaluate(BEFORE);
       const hit = await evaluate(clickFirst(ov.click, null));
@@ -433,7 +438,8 @@ for (const t of targets) {
     // partners' links) opens the drawer from one that sells.
     if (/^product( with options)?$/.test(t.type)) {
       let from = t;
-      if ((await open(t.url, width)).error) { missed('cart drawer', 'not measured: the server answered its error page'); continue; }
+      const again = await open(t.url, width);
+      if (again.error) { missed('cart drawer', `not measured: ${again.error}`); continue; }
       let add = await addToCart();
       const formHere = !add.hit && await evaluate(ORDER_FORM_ON_PAGE);
       const other = toCart.find((u) => pathKey(u) !== pathKey(t.url));

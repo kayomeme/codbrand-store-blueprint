@@ -117,13 +117,14 @@
   // Moving content (a topbar's scrolling message, a message sliding in): where it starts changes every frame, so it
   // keeps no ruler. Any running animation or transition of it, or of a box it sits in.
   const runningOn = new Set();
+  const sliding = new Set(); // by a transition: it ends, and the next reading sees it at rest
   try {
     for (const a of document.getAnimations()) {
       const t = a.effect && a.effect.target;
       // a transition moves it only when it changes where it is (a colour fading on a button does not); an animation of its
       // ::before or ::after (a ring pulsing around a dot) moves only that. Measured on one store: an order timeline's next
       // step, its dot's ring pulsing, read from its label — 44px further in than its column.
-      if (t && !a.effect.pseudoElement && a.playState === 'running' && (typeof a.transitionProperty !== 'string' || /transform|translate|left|right|top|margin|inset/.test(a.transitionProperty))) runningOn.add(t);
+      if (t && !a.effect.pseudoElement && a.playState === 'running' && (typeof a.transitionProperty !== 'string' || /transform|translate|left|right|top|margin|inset/.test(a.transitionProperty))) { runningOn.add(t); if (typeof a.transitionProperty === 'string') sliding.add(t); }
     }
   } catch (e) { /* an old browser */ }
   const movingMemo = new Map();
@@ -1558,6 +1559,108 @@
     autoMemo.set(key, v);
     return v;
   };
+  // A grid's parts, by the rows and columns they were given. Two parts that share a row and no column stand side by side,
+  // however low each one draws: neither is over the other. Measured on six stores: a cart line whose photo runs beside
+  // every row, its count badge read 5px over the price in the next column; the corner's remove icon, 2px over it.
+  const gridMemo = new Map();
+  const gridOf = (p) => {
+    if (gridMemo.has(p)) return gridMemo.get(p);
+    const cs = csOf(p);
+    let g = null;
+    if (/grid/.test(cs.display)) {
+      const names = (cs.gridTemplateAreas.match(/"[^"]*"/g) || []).map((r) => r.slice(1, -1).trim().split(/\s+/));
+      const pb = box(p);
+      const axis = (list, gap, packed, from) => {
+        const sizes = list.replace(/\[[^\]]*\]/g, ' ').trim().split(/\s+/).map(parseFloat);
+        if (sizes.some(Number.isNaN)) return null;
+        let at = from;
+        const starts = sizes.map((v) => { const s = at; at += v + (parseFloat(gap) || 0); return s; });
+        return { sizes, starts: /^(normal|stretch|start|flex-start|left)$/.test(packed) ? starts : null };
+      };
+      const col = axis(cs.gridTemplateColumns, cs.columnGap, cs.justifyContent, rtl ? parseFloat(cs.borderRightWidth) + parseFloat(cs.paddingRight) : parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft));
+      const row = axis(cs.gridTemplateRows, cs.rowGap, cs.alignContent, parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop));
+      if (col && row) g = { names, pb, col, row };
+    }
+    gridMemo.set(p, g);
+    return g;
+  };
+  // The tracks a part covers, [first, after last]: from its placement (a line's number, an area's name), or — placed by
+  // the browser — from where its box stands. null: not known.
+  const tracksOf = (g, el, axis) => {
+    const cs = csOf(el);
+    const [s, e] = axis === 'row' ? [cs.gridRowStart, cs.gridRowEnd] : [cs.gridColumnStart, cs.gridColumnEnd];
+    const total = (g.names.length && (axis === 'row' ? g.names.length : g.names[0].length)) || g[axis].sizes.length;
+    const lineOf = (v, end) => {
+      if (/^-?\d+$/.test(v)) return Number(v) > 0 ? Number(v) - 1 : total + 1 + Number(v);
+      const hits = [];
+      g.names.forEach((r, y) => r.forEach((n, x) => { if (n === v) hits.push(axis === 'row' ? y : x); }));
+      return hits.length ? (end ? Math.max(...hits) + 1 : Math.min(...hits)) : null;
+    };
+    const span = (v) => Number((/^span (\d+)$/.exec(v) || [])[1]) || 1;
+    let [a, b] = [lineOf(s, false), lineOf(e, true)];
+    if (a !== null && b === null) b = a + span(e);
+    if (a === null && b !== null) a = b - span(s);
+    if (a !== null) return [Math.min(a, b), Math.max(a, b)];
+    if (!g[axis].starts) return null;
+    const r = box(el);
+    const [x0, x1] = axis === 'row' ? [r.top - g.pb.top, r.bottom - g.pb.top] : rtl ? [g.pb.right - r.right, g.pb.right - r.left] : [r.left - g.pb.left, r.right - g.pb.left];
+    const on = g[axis].sizes.map((v, i) => i).filter((i) => Math.min(x1, g[axis].starts[i] + g[axis].sizes[i]) - Math.max(x0, g[axis].starts[i]) > 1);
+    return on.length ? [on[0], on[on.length - 1] + 1] : null;
+  };
+  const shares = (g, x, y, axis) => { const [m, n] = [tracksOf(g, x, axis), tracksOf(g, y, axis)]; return m && n ? m[0] < n[1] && n[0] < m[1] : null; };
+  // Two parts, one of them in the middle of a change (a topbar's next message sliding in as the last one slides out): the
+  // distance between them is where they happen to be, no space. Measured on one store: 21px, in one reading of 173.
+  const midSlide = (x, y) => sliding.has(x) || sliding.has(y);
+  const besideInGrid = (g, x, y) => !!g && shares(g, x, y, 'row') === true && shares(g, x, y, 'col') === false && overlapX(box(x), box(y)) <= 1;
+  // Nor is x over y from another column when a third part stands under x in x's column, on y's row: that one is x's
+  // neighbour. Measured on one store: a cart line's remove word 10px lower than the title one column before it, the
+  // chosen size under the title.
+  const cornerInGrid = (g, kids, x, y) => !!g && shares(g, x, y, 'col') === false && overlapX(box(x), box(y)) <= 1
+    && kids.some((m) => m !== x && m !== y && ext.get(m).top >= ext.get(x).bottom - 1 && ext.get(m).top < ext.get(y).top - 1 && shares(g, m, x, 'col') === true && shares(g, m, y, 'row') === true);
+  // The free height over a part a grid pushes to the foot of its rows (align-self: end): the rows are that tall because
+  // of what stands beside it, not because a space was set. Measured on one store: a cart line's remove word 23px under
+  // the price, the photo beside them 64px tall; with a photo no taller than the text, nothing is left over it.
+  const freeOver = (g, p, el) => {
+    if (!g || !g.row.starts) return 0;
+    const own = csOf(el).alignSelf;
+    if (!/^(end|flex-end|self-end)$/.test(own === 'auto' ? csOf(p).alignItems : own)) return 0;
+    const at = tracksOf(g, el, 'row');
+    return at && g.row.starts[at[0]] !== undefined ? box(el).top - g.pb.top - (parseFloat(csOf(el).marginTop) || 0) - g.row.starts[at[0]] : 0;
+  };
+  // The same under a part shorter than its own rows (a price beside a title on two lines): they are that tall because of
+  // the parts in the other columns.
+  const freeUnder = (g, el) => {
+    const at = g && g.row.starts && tracksOf(g, el, 'row');
+    const last = at ? at[1] - 1 : -1;
+    return at && g.row.starts[last] !== undefined ? g.pb.top + g.row.starts[last] + g.row.sizes[last] - box(el).bottom - (parseFloat(csOf(el).marginBottom) || 0) : 0;
+  };
+  // A part drawn in the middle of a taller one's line, both in the same rows of a grid (a remove icon beside a − / +
+  // control): the line's space above is the taller one's, as in a centred flex row.
+  const midOfTaller = (g, kids, el) => {
+    const at = g && tracksOf(g, el, 'row');
+    const e = ext.get(el);
+    return !!at && kids.some((o) => { const t = o !== el && tracksOf(g, o, 'row'); const r = ext.get(o);
+      return t && t[0] === at[0] && t[1] === at[1] && r.bottom - r.top > e.bottom - e.top + 1 && Math.abs((r.top + r.bottom) / 2 - (e.top + e.bottom) / 2) <= 1.5; });
+  };
+  // A line one of two stacked parts draws between them with its ::before or ::after (a divider placed in a list's gap):
+  // the space either side of it is read to the line, as for a border. Measured on two stores: products of a cart 12px,
+  // a 1px line, 12px apart, read as 25.
+  const drawnBetween = (a, b) => {
+    for (const el of [b, a]) for (const pseudo of ['::before', '::after']) {
+      const cs = getComputedStyle(el, pseudo);
+      if (cs.content === 'none' || cs.content === 'normal' || cs.display === 'none' || cs.position !== 'absolute' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05 || csOf(el).position === 'static') continue;
+      const [t, whole, bt, bb] = [cs.top, cs.height, cs.borderTopWidth, cs.borderBottomWidth].map(parseFloat);
+      const h = cs.boxSizing === 'border-box' ? Math.max(0, whole - bt - bb) : whole; // a border-box counts its borders in its height
+      const seen = [edge(cs, 'Top') ? bt : 0, paints(cs) ? h : 0, edge(cs, 'Bottom') ? bb : 0];
+      const thick = seen[0] + seen[1] + seen[2];
+      if (!(thick > 0) || thick > 4 || h > 4) continue;
+      const w = parseFloat(cs.width);
+      const top = box(el).top + parseFloat(csOf(el).borderTopWidth) + t + (parseFloat(cs.marginTop) || 0) + (seen[0] || seen[1] ? 0 : bt + h);
+      if (w < box(el).width * 0.5 || top < yBottom(a) - 0.5 || top + thick > yTop(b) + 0.5) continue;
+      return [top - yBottom(a), yTop(b) - top - thick];
+    }
+    return null;
+  };
   const parents = new Set();
   for (const el of ext.keys()) if (el.parentElement && el.parentElement !== document.documentElement) parents.add(el.parentElement);
   for (const p of parents) {
@@ -1573,6 +1676,7 @@
       && (!/^inline$/.test(csOf(c).display) || /flex|grid/.test(pcs.display)));
     if (kids.length < 2) continue;
     const spread = /space-(between|around|evenly)/.test(pcs.justifyContent);
+    const grid = gridOf(p);
     // Words the parent holds itself, between two of its elements, stand between them: the two are not neighbours.
     // Measured on one store: an order button "[icon] Commander · [total]" read as 114px between its icon and its total.
     const nodes = Array.from(p.childNodes);
@@ -1595,7 +1699,7 @@
       // (Earlier siblings first, nearest first: on a tie the one before it in the markup stays its neighbour, as before.)
       for (const j of [...kids.keys()].slice(0, i).reverse().concat([...kids.keys()].slice(i + 1))) {
         const ea = ext.get(kids[j]);
-        if (eb.top >= ea.bottom - 1 && (!above || ea.bottom > ext.get(above).bottom)) above = kids[j];
+        if (eb.top >= ea.bottom - 1 && (!above || ea.bottom > ext.get(above).bottom) && !besideInGrid(grid, kids[j], b) && !cornerInGrid(grid, kids, kids[j], b)) above = kids[j];
       }
       // The neighbour before it on its row: the nearest one ending before its start, wherever it sits in the markup.
       for (let j = 0; j < kids.length; j++) {
@@ -1612,7 +1716,9 @@
       const free = column && (/space-|end|center/.test(pcs.justifyContent) || (above && (grows(above) || grows(b))));
       // A shorter item of a centred row's line is placed by centring: its line's tallest item is the one spaced.
       const centredShort = centredRow(p) && shorterOnLine(p, box(b));
-      if (above && !free && !centredShort && !(anyWords && wordsBetween(above, b)) && !adBetween(above, b)) pairs.push({ p, a: above, b, axis: 'y', gap: yTop(b) - yBottom(above) - (column ? autoShare(b, 'marginTop') + autoShare(above, 'marginBottom') : 0) });
+      // Free height that still leaves the two under the tight step apart is judged: they touch, whatever left them so.
+      const foot = above && (freeOver(grid, p, b) > 0.5 || freeUnder(grid, above) > 0.5) && yTop(b) - yBottom(above) >= TIGHT - 0.5;
+      if (above && !midSlide(above, b) && !free && !foot && !centredShort && !midOfTaller(grid, kids, b) && !(anyWords && wordsBetween(above, b)) && !adBetween(above, b)) pairs.push({ p, a: above, b, axis: 'y', gap: yTop(b) - yBottom(above) - (column ? autoShare(b, 'marginTop') + autoShare(above, 'marginBottom') : 0), line: drawnBetween(above, b) });
       // Parts flowing in one line of text (inline-level, in a block that is no flex or grid) are spaced by the font's word
       // space, not by a step: measured on one store, two tasting-note chips 5px apart in a sentence.
       const inLine = !/flex|grid/.test(pcs.display) && /^inline/.test(csOf(b).display) && before && /^inline/.test(csOf(before).display);
@@ -1635,7 +1741,7 @@
         const [ba, bb] = [box(before), box(b)];
         const hug = rtl ? Math.abs(ea.left - ba.left) <= 1 && Math.abs(eb.right - bb.right) <= 1 : Math.abs(ea.right - ba.right) <= 1 && Math.abs(eb.left - bb.left) <= 1;
         // Measured box to box: a wrapped label's first line stopping 0.55px short of its box read 8.55 for a gap of 8.
-        if (hug) pairs.push({ p, a: before, b, axis: 'x', gap: rtl ? ba.left - bb.right : bb.left - ba.right });
+        if (hug && !midSlide(before, b)) pairs.push({ p, a: before, b, axis: 'x', gap: rtl ? ba.left - bb.right : bb.left - ba.right });
       }
     }
   }
@@ -1712,13 +1818,15 @@
     const d = pr.axis === 'x' ? Math.abs((ra.left + ra.right) - (rb.left + rb.right)) / 2 : Math.abs((ra.top + ra.bottom) - (rb.top + rb.bottom)) / 2;
     return d - Math.min(sa, sb);
   };
+  // With a line drawn between the two, each side of it is a space: a step, and never under the tight one.
+  const gapsOf = (pr) => pr.line || [gapOf(pr)];
   for (const pr of pairs) {
     const g = gapOf(pr);
     if (g <= 0.5 || g > maxStep * 2 || touched.has(pr)) continue;
     const small = (el) => (isControl(el) || controlBox(el, box(el))) && box(el).height <= 24;
     const word = (el) => el.children.length === 0 && box(el).height <= 32;
     const extra = insideControl(pr.p) || (small(pr.a) && small(pr.b)) || (pr.axis === 'x' && word(pr.a) && word(pr.b)) ? INNER : [TIGHT];
-    if (onStep(g, extra)) continue;
+    if (pr.line ? pr.line.every((v) => v >= TIGHT - 0.5 && onStep(v, extra)) : onStep(g, extra)) continue;
     const o = offStep.get(pr.p) || [];
     o.push(pr);
     offStep.set(pr.p, o);
@@ -1739,9 +1847,9 @@
     return `; seen as ${parts.join(' + ')}`;
   };
   for (const [p, list] of offStep) {
-    const vals = [...new Set(list.map((x) => round(gapOf(x))))];
+    const vals = [...new Set(list.flatMap((x) => gapsOf(x).map(round)))];
     const first = list[0];
-    spacingFlag('L6', describe(p), `${vals.join(', ')}px between its parts (${describe(first.a)} → ${describe(first.b)}${list.length > 1 ? ` and ${list.length - 1} more` : ''}${splitOf(first)}) — not a step of the store at this width (${STEPS.join(' / ')}px); nearest: ${vals.map((v) => stepName(nearest(v))).join(', ')}`,
+    spacingFlag('L6', describe(p), `${vals.join(', ')}px between its parts (${describe(first.a)} → ${describe(first.b)}${list.length > 1 ? ` and ${list.length - 1} more` : ''}${first.line ? `; ${first.line.map(round).join('px over and ')}px under the line drawn between them` : splitOf(first)}) — not a step of the store at this width (${STEPS.join(' / ')}px); nearest: ${vals.map((v) => stepName(nearest(v))).join(', ')}`,
       { rule: 'off the scale', measured: vals, expected: vals.map((v) => nearest(v)), design: designOf(first.b), at: list.flatMap((x) => [x.a, x.b]) });
   }
 
@@ -1992,7 +2100,7 @@
       const r = box(el);
       if (r.height < 24 || r.height > 90 || r.width < 30) continue;
       // Partly scrolled out of its panel: what shows is not the whole box (judged when scrolled into view).
-      const rv = shownIn(el, { ...r });
+      const rv = shownIn(el, r);
       if (!rv || rv.top > r.top + 0.5 || rv.bottom < r.bottom - 0.5) continue;
       const cs = csOf(el);
       if (clips(el) && el.scrollHeight > el.clientHeight + 1) continue;
@@ -2470,10 +2578,13 @@
     for (const pr of pairs) {
       if (pr.gap <= 0.5 || pr.gap > maxStep * 2) continue;
       const [a, b] = [ext.get(pr.a), ext.get(pr.b)];
-      const off = !onStep(pr.gap, insideControl(pr.p) ? INNER : [TIGHT]);
-      const r = pr.axis === 'y' ? { left: Math.max(a.left, b.left) + 6, right: Math.max(a.left, b.left) + 8, top: a.bottom, bottom: b.top }
-        : { left: rtl ? b.right : a.right, right: rtl ? a.left : b.left, top: Math.max(a.top, b.top) + 6, bottom: Math.max(a.top, b.top) + 8 };
-      mark(r, `background:${off ? '#e00000' : '#00a000'}`, `${round(pr.gap)}`);
+      // With a line drawn between the two, each side of it is a space, as it is judged.
+      for (const [gap, top, bottom] of pr.line ? [[pr.line[0], a.bottom, a.bottom + pr.line[0]], [pr.line[1], b.top - pr.line[1], b.top]] : [[pr.gap, a.bottom, b.top]]) {
+        const off = !onStep(gap, insideControl(pr.p) ? INNER : [TIGHT]);
+        const r = pr.axis === 'y' ? { left: Math.max(a.left, b.left) + 6, right: Math.max(a.left, b.left) + 8, top, bottom }
+          : { left: rtl ? b.right : a.right, right: rtl ? a.left : b.left, top: Math.max(a.top, b.top) + 6, bottom: Math.max(a.top, b.top) + 8 };
+        mark(r, `background:${off ? '#e00000' : '#00a000'}`, `${round(gap)}`);
+      }
     }
     const edgeX = rtl ? R0 - EDGE : L0 + EDGE;
     mark({ left: edgeX, right: edgeX + 1, top: -sy, bottom: document.documentElement.scrollHeight - sy }, 'border-left:1px dashed rgba(0,150,0,.9)');
